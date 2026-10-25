@@ -1,0 +1,39 @@
+{
+    "HIGH_CPU": [
+        "Închide aplicațiile neutilizate.",
+        "Verifică procesele cu consum mare de CPU.",
+        "Repornește aplicația care consumă excesiv resurse."
+    ],
+
+    "CRITICAL_CPU": [
+        "Închide imediat procesele consumatoare.",
+        "Salvează munca curentă și repornește sistemul."
+    ],
+
+    "HIGH_RAM": [
+        "Închide aplicațiile neutilizate.",
+        "Redu numărul de programe deschise simultan."
+    ],
+
+    "CRITICAL_RAM": [
+        "Închide aplicațiile mari.",
+        "Repornește sistemul pentru eliberarea memoriei."
+    ],
+
+    "LOW_DISK_SPACE": [
+        "Șterge fișiere inutile.",
+        "Curăță folderul Temp.",
+        "Dezinstalează aplicațiile nefolosite."
+    ],
+
+    "CRITICAL_DISK": [
+        "Eliberează urgent spațiu pe disc.",
+        "Mută fișierele mari pe alt dispozitiv."
+    ],
+
+    "LOW_BATTERY": [
+        "Conectează încărcătorul.",
+        "Activează Battery Saver.",
+        "Redu luminozitatea ecranului."
+    ]
+}

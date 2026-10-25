@@ -1,0 +1,36 @@
+{
+    "HIGH_CPU": {
+        "title": "Utilizare CPU ridicată",
+        "description": "Procesorul funcționează la un nivel foarte mare de utilizare."
+    },
+
+    "CRITICAL_CPU": {
+        "title": "CPU critic",
+        "description": "Procesorul este suprasolicitat și poate afecta performanța sistemului."
+    },
+
+    "HIGH_RAM": {
+        "title": "Consum RAM ridicat",
+        "description": "Memoria sistemului este aproape ocupată."
+    },
+
+    "CRITICAL_RAM": {
+        "title": "RAM critic",
+        "description": "Memoria sistemului este aproape complet utilizată."
+    },
+
+    "LOW_DISK_SPACE": {
+        "title": "Spațiu redus pe disc",
+        "description": "Capacitatea disponibilă pe disc este limitată."
+    },
+
+    "CRITICAL_DISK": {
+        "title": "Spațiu pe disc critic",
+        "description": "Discul este aproape plin."
+    },
+
+    "LOW_BATTERY": {
+        "title": "Baterie scăzută",
+        "description": "Nivelul bateriei este foarte redus."
+    }
+}
