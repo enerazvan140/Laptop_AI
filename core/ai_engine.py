@@ -2,63 +2,173 @@ from core.monitor.system_monitor import SystemMonitor
 from core.diagnostics.diagnostic_engine import DiagnosticEngine
 from core.knowledge.knowledge_base import KnowledgeBase
 from core.optimization.optimizer import OptimizationEngine
-
 from core.memory.history import History
 from core.memory.experience import Experience
 
 
 class AIEngine:
+
     def __init__(self):
+
+        # Core systems
+
         self.monitor = SystemMonitor()
 
         self.diagnostics = DiagnosticEngine()
 
         self.knowledge = KnowledgeBase()
 
-        self.optimizations = OptimizationEngine()
+        self.optimizer = OptimizationEngine()
+
+        # Memory
 
         self.history = History()
 
         self.memory = Experience()
 
+        # Settings
+
+        self.auto_fix_enabled = False
+
+        self.ai_recommendations_enabled = True
+
+        self.refresh_interval = 2000
+
+    # --------------------------------------------------
+    # MONITOR
+    # --------------------------------------------------
+
     def get_snapshot(self):
         return self.monitor.get_snapshot()
 
+    def get_processes(self):
+        try:
+            return self.monitor.process_manager.get_processes()
+
+        except AttributeError:
+            return []
+
+    def kill_process(self, pid):
+        try:
+            return self.monitor.process_manager.kill_process(pid)
+
+        except AttributeError:
+            return False
+
+    # --------------------------------------------------
+    # DIAGNOSTICS
+    # --------------------------------------------------
+
     def get_issues(self):
+
         snapshot = self.get_snapshot()
 
-        return self.diagnostics.analyze(
-            snapshot
-        )
+        issues = self.diagnostics.analyze(snapshot)
+
+        return issues
+
+    # --------------------------------------------------
+    # KNOWLEDGE
+    # --------------------------------------------------
 
     def get_recommendations(self):
+
         issues = self.get_issues()
 
         return self.knowledge.get_recommendations(
             issues
         )
 
+    # --------------------------------------------------
+    # HEALTH
+    # --------------------------------------------------
+
+    def get_health_score(self):
+
+        score = 100
+
+        issues = self.get_issues()
+
+        for issue in issues:
+
+            severity = issue.severity.lower()
+
+            if severity == "critical":
+                score -= 25
+
+            elif severity == "high":
+                score -= 15
+
+            elif severity == "medium":
+                score -= 10
+
+            elif severity == "low":
+                score -= 5
+
+        return max(score, 0)
+
+    def get_system_status(self):
+
+        health = self.get_health_score()
+
+        if health >= 90:
+            return "Excellent"
+
+        if health >= 75:
+            return "Good"
+
+        if health >= 50:
+            return "Warning"
+
+        return "Critical"
+
+    # --------------------------------------------------
+    # REPORTS
+    # --------------------------------------------------
+
     def get_system_report(self):
+
         return {
+            "health": self.get_health_score(),
+            "status": self.get_system_status(),
             "snapshot": self.get_snapshot(),
             "issues": self.get_issues(),
             "recommendations":
                 self.get_recommendations()
         }
 
+    # --------------------------------------------------
+    # OPTIMIZATION
+    # --------------------------------------------------
+
+    def execute_action(self, action_code):
+
+        result = self.optimizer.execute(
+            action_code
+        )
+
+        self.history.add(
+            action="ACTION",
+            details=action_code
+        )
+
+        return result
+
     def fix_issue(self, issue_code):
+
         action = self.knowledge.get_action(
             issue_code
         )
 
         if not action:
+
             return {
                 "success": False,
                 "message":
                     "No action available."
             }
 
-        result = self.optimizations.execute(
+        result = self.optimizer.execute(
             action
         )
 
@@ -75,10 +185,69 @@ class AIEngine:
 
         return result
 
+    # --------------------------------------------------
+    # AUTO FIX
+    # --------------------------------------------------
+
+    def auto_fix(self):
+
+        if not self.auto_fix_enabled:
+            return
+
+        issues = self.get_issues()
+
+        for issue in issues:
+
+            if issue.severity.lower() == "critical":
+
+                self.fix_issue(
+                    issue.code
+                )
+
+    # --------------------------------------------------
+    # MEMORY
+    # --------------------------------------------------
+
     def get_experience_stats(
         self,
         issue_code
     ):
         return self.memory.get_stats(
             issue_code
+        )
+
+    def get_history(self):
+        return self.history.get_all()
+
+    # --------------------------------------------------
+    # SETTINGS
+    # --------------------------------------------------
+
+    def set_auto_fix(
+        self,
+        enabled: bool
+    ):
+        self.auto_fix_enabled = enabled
+
+    def get_auto_fix(self):
+        return self.auto_fix_enabled
+
+    def set_refresh_interval(
+        self,
+        interval
+    ):
+        self.refresh_interval = interval
+
+    def get_refresh_interval(self):
+        return self.refresh_interval
+
+    def enable_recommendations(
+        self,
+        enabled: bool
+    ):
+        self.ai_recommendations_enabled = enabled
+
+    def recommendations_enabled(self):
+        return (
+            self.ai_recommendations_enabled
         )

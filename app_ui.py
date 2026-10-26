@@ -11,10 +11,8 @@ from core.ai_engine import AIEngine
 # Pagini UI
 from ui.dashboard import DashboardPage
 from ui.assistant_page import AssistantPage
-from ui.monitor_page import MonitorPage
-from ui.process_page import ProcessPage
-from ui.optimizer_page import OptimizerPage
 from ui.settings_page import SettingsPage
+from ui.history_Page import HistoryPage
 
 
 class LaptopAI(QMainWindow):
@@ -49,16 +47,11 @@ class LaptopAI(QMainWindow):
         # Pagini
         self.dashboard_page = DashboardPage(self.ai)
         self.assistant_page = AssistantPage(self.ai)
-        self.monitor_page = MonitorPage(self.ai)
-        self.process_page = ProcessPage(self.ai)
-        self.optimizer_page = OptimizerPage(self.ai)
+        self.history_page = HistoryPage(self.ai)
         self.settings_page = SettingsPage(self.ai)
-
         self.tabs.addTab(self.dashboard_page, "Dashboard")
         self.tabs.addTab(self.assistant_page, "Assistant")
-        self.tabs.addTab(self.monitor_page, "Monitor")
-        self.tabs.addTab(self.process_page, "Processes")
-        self.tabs.addTab(self.optimizer_page, "Optimizer")
+        self.tabs.addTab(self.history_page, "History")
         self.tabs.addTab(self.settings_page, "Settings")
 
         layout.addWidget(self.tabs)
