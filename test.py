@@ -1,2 +1,0 @@
-print("salve")
-print("hello")

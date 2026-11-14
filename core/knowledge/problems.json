@@ -33,4 +33,18 @@
         "title": "Baterie scăzută",
         "description": "Nivelul bateriei este foarte redus."
     }
+
+        ,
+    "NO_NETWORK": {
+        "title": "Fără conexiune la rețea",
+        "description": "Sistemul nu pare conectat la nicio rețea activă."
+    },
+    "NETWORK_IDLE": {
+        "title": "Rețea inactivă",
+        "description": "Nu a fost detectat trafic de rețea."
+    },
+    "NETWORK_UNKNOWN": {
+        "title": "Informații de rețea indisponibile",
+        "description": "Nu au putut fi obținute informații despre conexiunea de rețea."
+    } 
 }

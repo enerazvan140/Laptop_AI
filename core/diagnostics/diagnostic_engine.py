@@ -21,5 +21,6 @@ class DiagnosticEngine:
         issues.extend(self.ram.analyze(snapshot))
         issues.extend(self.disk.analyze(snapshot))
         issues.extend(self.battery.analyze(snapshot))
+        issues.extend(self.network.analyze(snapshot))    
 
         return issues

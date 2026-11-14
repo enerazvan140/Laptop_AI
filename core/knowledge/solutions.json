@@ -35,5 +35,24 @@
         "Conectează încărcătorul.",
         "Activează Battery Saver.",
         "Redu luminozitatea ecranului."
+    ],
+
+    "NO_NETWORK": [
+        "Verifică dacă adaptorul de rețea este activ.",
+        "Verifică cablul de rețea sau conexiunea Wi-Fi.",
+        "Repornește routerul.",
+        "Execută FLUSH_DNS."
+    ],
+
+    "NETWORK_IDLE": [
+        "Verifică dacă aplicațiile folosesc conexiunea la internet.",
+        "Testează accesul către un site web.",
+        "Verifică dacă traficul este blocat de firewall."
+    ],
+
+    "NETWORK_UNKNOWN": [
+        "Repornește serviciile de rețea.",
+        "Actualizează driverul adaptorului de rețea.",
+        "Rulează diagnosticul Windows Network Troubleshooter."
     ]
 }
