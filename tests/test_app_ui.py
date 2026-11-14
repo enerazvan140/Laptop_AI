@@ -1,0 +1,38 @@
+from types import SimpleNamespace
+
+from PySide6.QtWidgets import QApplication
+
+import app_ui
+from core.models.snapshot import Snapshot
+
+
+def test_main_window_builds_all_tabs_with_shared_ai(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    ai = SimpleNamespace(
+        get_snapshot=lambda: Snapshot(),
+        get_issues=lambda: [],
+        get_recommendations=lambda: [],
+        get_health_score=lambda: 100,
+        get_system_status=lambda: "Excellent",
+        get_processes=lambda: [],
+        history=SimpleNamespace(get_all=lambda: []),
+        optimizer=SimpleNamespace(
+            execute=lambda action: {"success": True, "message": action}
+        ),
+    )
+    monkeypatch.setattr(app_ui, "AIEngine", lambda: ai)
+
+    window = app_ui.LaptopAI()
+    for page in (
+        window.dashboard_page,
+        window.assistant_page,
+        window.history_page,
+    ):
+        page.timer.stop()
+
+    assert window.tabs.count() == 4
+    assert [
+        window.tabs.tabText(index) for index in range(window.tabs.count())
+    ] == ["Dashboard", "Assistant", "History", "Settings"]
+    assert window.dashboard_page.ai is ai
+    window.close()

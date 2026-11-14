@@ -46,6 +46,15 @@ class NetworkMonitor:
             "bytes_sent": counters.bytes_sent
         }
 
+    def get_network(self):
+        traffic = self.get_traffic()
+
+        return {
+            "connected": self.get_connection_status(),
+            "sent": traffic["bytes_sent"],
+            "received": traffic["bytes_recv"],
+        }
+
     def get_connection_status(self):
 
         return any(

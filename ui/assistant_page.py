@@ -5,11 +5,12 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QPushButton,
     QMessageBox,
-    QScrollArea,
     QFrame
 )
 
 from PySide6.QtCore import QTimer
+
+from ui.scrollable_page import create_scrollable_page
 
 
 class AssistantPage(QWidget):
@@ -27,7 +28,11 @@ class AssistantPage(QWidget):
         self.refresh_analysis()
 
     def setup_ui(self):
-        main_layout = QVBoxLayout(self)
+        (
+            self.scroll_area,
+            self.content_widget,
+            main_layout,
+        ) = create_scrollable_page(self)
 
         title = QLabel("🤖 Laptop AI Assistant")
         title.setStyleSheet("""
@@ -50,15 +55,10 @@ class AssistantPage(QWidget):
 
         main_layout.addWidget(self.report_box)
 
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidgetResizable(True)
-
         self.container = QWidget()
         self.issues_layout = QVBoxLayout(self.container)
 
-        self.scroll_area.setWidget(self.container)
-
-        main_layout.addWidget(self.scroll_area)
+        main_layout.addWidget(self.container)
 
     def refresh_analysis(self):
         try:

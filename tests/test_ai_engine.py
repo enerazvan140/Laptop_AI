@@ -1,0 +1,109 @@
+from types import SimpleNamespace
+
+from core.ai_engine import AIEngine
+from core.models.issue import Issue
+
+
+def make_engine():
+    engine = AIEngine.__new__(AIEngine)
+    engine.monitor = SimpleNamespace(
+        process_manager=SimpleNamespace(
+            get_processes=lambda: [{"pid": 1}],
+            kill_process=lambda pid: pid == 1,
+        ),
+        get_snapshot=lambda: "snapshot",
+    )
+    engine.diagnostics = SimpleNamespace(
+        analyze=lambda snapshot: [
+            Issue("HIGH_CPU", "CPU high", "Usage is high.", "high"),
+            Issue("LOW_RAM", "RAM low", "Memory is low.", "low"),
+        ]
+    )
+    engine.knowledge = SimpleNamespace(
+        get_recommendations=lambda issues: [{"code": item.code} for item in issues],
+        get_action=lambda code: "OPTIMIZE_MEMORY" if code == "HIGH_CPU" else None,
+    )
+    engine.optimizer = SimpleNamespace(
+        execute=lambda action: {"success": True, "message": action}
+    )
+    engine.history = SimpleNamespace(add=lambda **record: None, get_all=lambda: [])
+    engine.memory = SimpleNamespace(
+        record=lambda **record: None,
+        get_stats=lambda code: {"count": 1},
+    )
+    engine.auto_fix_enabled = False
+    engine.ai_recommendations_enabled = True
+    engine.refresh_interval = 2000
+    return engine
+
+
+def test_ai_engine_forwards_snapshot_process_and_issue_requests():
+    engine = make_engine()
+
+    assert engine.get_snapshot() == "snapshot"
+    assert engine.get_processes() == [{"pid": 1}]
+    assert engine.kill_process(1) is True
+    assert [issue.code for issue in engine.get_issues()] == ["HIGH_CPU", "LOW_RAM"]
+    assert engine.get_recommendations() == [
+        {"code": "HIGH_CPU"},
+        {"code": "LOW_RAM"},
+    ]
+
+
+def test_ai_engine_scores_health_and_maps_score_to_status():
+    engine = make_engine()
+
+    assert engine.get_health_score() == 80
+    assert engine.get_system_status() == "Good"
+
+
+def test_ai_engine_fixes_known_issue_and_skips_unknown_issue():
+    engine = make_engine()
+    recorded = []
+    engine.history.add = lambda **record: recorded.append(record)
+    engine.memory.record = lambda **record: recorded.append(record)
+
+    assert engine.fix_issue("HIGH_CPU") == {
+        "success": True,
+        "message": "OPTIMIZE_MEMORY",
+    }
+    assert engine.fix_issue("UNKNOWN") == {
+        "success": False,
+        "message": "No action available.",
+    }
+    assert recorded == [
+        {"action": "FIX_ISSUE", "details": "HIGH_CPU"},
+        {
+            "issue": "HIGH_CPU",
+            "action": "OPTIMIZE_MEMORY",
+            "success": True,
+        },
+    ]
+
+
+def test_ai_engine_settings_are_readable_after_updates():
+    engine = make_engine()
+    engine.set_auto_fix(True)
+    engine.set_refresh_interval(5000)
+    engine.enable_recommendations(False)
+
+    assert engine.get_auto_fix() is True
+    assert engine.get_refresh_interval() == 5000
+    assert engine.recommendations_enabled() is False
+
+
+def test_ai_engine_auto_fix_only_runs_for_critical_issues_when_enabled():
+    engine = make_engine()
+    engine.diagnostics.analyze = lambda snapshot: [
+        Issue("HIGH_CPU", "CPU high", "Usage is high.", "high"),
+        Issue("CRITICAL_RAM", "RAM critical", "Memory is full.", "critical"),
+    ]
+    fixed = []
+    engine.fix_issue = fixed.append
+
+    engine.auto_fix()
+    assert fixed == []
+
+    engine.set_auto_fix(True)
+    engine.auto_fix()
+    assert fixed == ["CRITICAL_RAM"]

@@ -29,6 +29,7 @@ class AIEngine:
         # Settings
 
         self.auto_fix_enabled = False
+        self.fixed_issues = set()
 
         self.ai_recommendations_enabled = True
 
@@ -192,17 +193,44 @@ class AIEngine:
     def auto_fix(self):
 
         if not self.auto_fix_enabled:
-            return
+            return []
+
+        if not hasattr(self, "fixed_issues"):
+            self.fixed_issues = set()
+
+        executed_fixes = []
 
         issues = self.get_issues()
 
         for issue in issues:
 
-            if issue.severity.lower() == "critical":
+            if issue.severity.lower() != "critical":
+                continue
 
-                self.fix_issue(
+            if issue.code in self.fixed_issues:
+                continue
+
+            result = self.fix_issue(
+                issue.code
+            )
+
+            success = False
+            if isinstance(result, dict):
+                success = bool(result.get("success"))
+            elif result is not None:
+                success = bool(result)
+
+            if success:
+                self.fixed_issues.add(
                     issue.code
                 )
+
+            executed_fixes.append({
+                "issue": issue.code,
+                "result": result
+            })
+
+        return executed_fixes
 
     # --------------------------------------------------
     # MEMORY
@@ -251,3 +279,18 @@ class AIEngine:
         return (
             self.ai_recommendations_enabled
         )
+    def get_last_action(self):
+        return self.history.get_last_action()
+
+    def reset_fixed_issues(self):
+
+        active_issues = {
+            issue.code
+            for issue in self.get_issues()
+        }
+
+        self.fixed_issues = {
+            issue
+            for issue in self.fixed_issues
+            if issue in active_issues
+        }

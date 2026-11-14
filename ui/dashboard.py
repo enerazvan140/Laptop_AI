@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import QTimer
 
+from ui.scrollable_page import create_scrollable_page
+
 
 class DashboardPage(QWidget):
 
@@ -30,42 +32,48 @@ class DashboardPage(QWidget):
 
     def setup_ui(self):
 
-        main_layout = QVBoxLayout(self)
+        (
+            self.scroll_area,
+            self.content_widget,
+            self.main_layout,
+        ) = create_scrollable_page(self)
 
         # HEADER
 
         self.title = QLabel("Laptop AI Dashboard")
+
         self.title.setStyleSheet("""
-            font-size: 26px;
+            font-size: 28px;
             font-weight: bold;
             padding: 10px;
         """)
 
-        main_layout.addWidget(self.title)
+        self.main_layout.addWidget(self.title)
 
-        # HEALTH
+        # HEALTH CARD
+
+        self.health_group = QGroupBox("System Health")
+
+        health_layout = QVBoxLayout()
 
         self.health_label = QLabel()
         self.health_label.setStyleSheet("""
-            font-size: 20px;
-            font-weight: bold;
+            font-size:22px;
+            font-weight:bold;
         """)
 
         self.status_label = QLabel()
 
-        main_layout.addWidget(
-            self.health_label
-        )
+        health_layout.addWidget(self.health_label)
+        health_layout.addWidget(self.status_label)
 
-        main_layout.addWidget(
-            self.status_label
-        )
+        self.health_group.setLayout(health_layout)
 
-        # METRICS
+        self.main_layout.addWidget(self.health_group)
 
-        metrics_group = QGroupBox(
-            "System Metrics"
-        )
+        # METRICS CARD
+
+        metrics_group = QGroupBox("System Metrics")
 
         metrics_layout = QVBoxLayout()
 
@@ -81,127 +89,69 @@ class DashboardPage(QWidget):
         self.battery_label = QLabel()
         self.battery_bar = QProgressBar()
 
-        metrics_layout.addWidget(
-            self.cpu_label
-        )
-        metrics_layout.addWidget(
-            self.cpu_bar
-        )
+        metrics_layout.addWidget(self.cpu_label)
+        metrics_layout.addWidget(self.cpu_bar)
 
-        metrics_layout.addWidget(
-            self.ram_label
-        )
-        metrics_layout.addWidget(
-            self.ram_bar
-        )
+        metrics_layout.addWidget(self.ram_label)
+        metrics_layout.addWidget(self.ram_bar)
 
-        metrics_layout.addWidget(
-            self.disk_label
-        )
-        metrics_layout.addWidget(
-            self.disk_bar
-        )
+        metrics_layout.addWidget(self.disk_label)
+        metrics_layout.addWidget(self.disk_bar)
 
-        metrics_layout.addWidget(
-            self.battery_label
-        )
-        metrics_layout.addWidget(
-            self.battery_bar
-        )
+        metrics_layout.addWidget(self.battery_label)
+        metrics_layout.addWidget(self.battery_bar)
 
-        metrics_group.setLayout(
-            metrics_layout
-        )
+        metrics_group.setLayout(metrics_layout)
 
-        main_layout.addWidget(
-            metrics_group
-        )
+        self.main_layout.addWidget(metrics_group)
 
-        # ISSUES
+        # ISSUES CARD
 
         self.issues_box = QTextEdit()
         self.issues_box.setReadOnly(True)
 
-        issues_group = QGroupBox(
-            "Detected Issues"
-        )
+        issues_group = QGroupBox("Detected Issues")
 
         issues_layout = QVBoxLayout()
-        issues_layout.addWidget(
-            self.issues_box
-        )
 
-        issues_group.setLayout(
-            issues_layout
-        )
+        issues_layout.addWidget(self.issues_box)
 
-        main_layout.addWidget(
-            issues_group
-        )
+        issues_group.setLayout(issues_layout)
 
-        # RECOMMENDATIONS
+        self.main_layout.addWidget(issues_group)
+
+        # RECOMMENDATIONS CARD
 
         self.recommendations_box = QTextEdit()
         self.recommendations_box.setReadOnly(True)
 
-        recommendations_group = QGroupBox(
-            "AI Recommendations"
-        )
-
+        recommendations_group = QGroupBox("Recommendations")
         recommendations_layout = QVBoxLayout()
+        recommendations_layout.addWidget(self.recommendations_box)
+        recommendations_group.setLayout(recommendations_layout)
 
-        recommendations_layout.addWidget(
-            self.recommendations_box
-        )
+        self.main_layout.addWidget(recommendations_group)
 
-        recommendations_group.setLayout(
-            recommendations_layout
-        )
-
-        main_layout.addWidget(
-            recommendations_group
-        )
-
-        # TOP PROCESSES
+        # PROCESS CARD
 
         self.process_box = QTextEdit()
         self.process_box.setReadOnly(True)
 
-        process_group = QGroupBox(
-            "Top Processes"
-        )
+        process_group = QGroupBox("Top Processes")
 
         process_layout = QVBoxLayout()
 
-        process_layout.addWidget(
-            self.process_box
-        )
+        process_layout.addWidget(self.process_box)
 
-        process_group.setLayout(
-            process_layout
-        )
+        process_group.setLayout(process_layout)
 
-        main_layout.addWidget(
-            process_group
-        )
+        self.main_layout.addWidget(process_group)
 
-        # LAST ACTION
+        # QUICK ACTIONS CARD
 
-        self.last_action_label = QLabel(
-            "Last Action: None"
-        )
+        actions_group = QGroupBox("Quick Actions")
 
-        main_layout.addWidget(
-            self.last_action_label
-        )
-
-        # QUICK ACTIONS
-
-        quick_group = QGroupBox(
-            "Quick Actions"
-        )
-
-        quick_layout = QVBoxLayout()
+        actions_layout = QVBoxLayout()
 
         self.memory_button = QPushButton(
             "Optimize Memory"
@@ -215,25 +165,43 @@ class DashboardPage(QWidget):
             "Flush DNS"
         )
 
-        quick_layout.addWidget(
+        actions_layout.addWidget(
             self.memory_button
         )
 
-        quick_layout.addWidget(
+        actions_layout.addWidget(
             self.temp_button
         )
 
-        quick_layout.addWidget(
+        actions_layout.addWidget(
             self.dns_button
         )
 
-        quick_group.setLayout(
-            quick_layout
+        actions_group.setLayout(
+            actions_layout
         )
 
-        main_layout.addWidget(
-            quick_group
+        self.main_layout.addWidget(
+            actions_group
         )
+
+        # LAST ACTION CARD
+
+        self.last_action_label = QLabel(
+            "Last Action: None"
+        )
+
+        self.last_action_label.setStyleSheet("""
+            font-size:16px;
+            font-weight:bold;
+            padding:6px;
+        """)
+
+        self.main_layout.addWidget(
+            self.last_action_label
+        )
+
+        # SIGNALS
 
         self.memory_button.clicked.connect(
             lambda: self.run_action(
@@ -257,9 +225,7 @@ class DashboardPage(QWidget):
 
         try:
 
-            result = self.ai.optimizer.execute(
-                action
-            )
+            result = self.ai.execute_action(action)
 
             self.last_action_label.setText(
                 f"Last Action: {result['message']}"
@@ -273,23 +239,22 @@ class DashboardPage(QWidget):
 
     def update_dashboard(self):
 
+        last_action = None
+
         try:
 
             snapshot = self.ai.get_snapshot()
 
+            if hasattr(self.ai, "reset_fixed_issues"):
+                self.ai.reset_fixed_issues()
+
+            if hasattr(self.ai, "auto_fix"):
+                self.ai.auto_fix()
+
             issues = self.ai.get_issues()
-
-            recommendations = (
-                self.ai.get_recommendations()
-            )
-
-            health = (
-                self.ai.get_health_score()
-            )
-
-            status = (
-                self.ai.get_system_status()
-            )
+            recommendations = self.ai.get_recommendations()
+            health = self.ai.get_health_score()
+            status = self.ai.get_system_status()
 
             self.health_label.setText(
                 f"Health Score: {health}%"
@@ -331,12 +296,7 @@ class DashboardPage(QWidget):
 
             # Battery
 
-            battery = (
-                snapshot.battery.get(
-                    "percent",
-                    0
-                )
-            )
+            battery = snapshot.battery.get("percent", 0)
 
             self.battery_label.setText(
                 f"Battery: {battery}%"
@@ -351,83 +311,56 @@ class DashboardPage(QWidget):
             issue_lines = []
 
             if not issues:
-
-                issue_lines.append(
-                    "✅ No issues detected."
-                )
-
+                issue_lines.append("✅ No issues detected.")
             else:
-
                 for issue in issues:
-
-                    issue_lines.append(
-                        f"⚠ {issue.title}"
-                    )
-
-                    issue_lines.append(
-                        issue.description
-                    )
-
+                    issue_lines.append(f"⚠ {issue.title}")
+                    issue_lines.append(issue.description)
                     issue_lines.append("")
 
-            self.issues_box.setPlainText(
-                "\n".join(issue_lines)
-            )
+            self.issues_box.setPlainText("\n".join(issue_lines))
 
             # Recommendations
 
             rec_lines = []
 
             for recommendation in recommendations:
+                rec_lines.append(recommendation["title"])
 
-                rec_lines.append(
-                    recommendation["title"]
-                )
-
-                for solution in recommendation[
-                    "solutions"
-                ]:
-
-                    rec_lines.append(
-                        f"• {solution}"
-                    )
+                for solution in recommendation["solutions"]:
+                    rec_lines.append(f"• {solution}")
 
                 rec_lines.append("")
 
-            self.recommendations_box.setPlainText(
-                "\n".join(rec_lines)
-            )
+            self.recommendations_box.setPlainText("\n".join(rec_lines))
 
             # Processes
 
             try:
-
-                processes = (
-                    self.ai.get_processes()
-                )[:5]
-
+                processes = self.ai.get_processes()[:5]
                 process_lines = []
 
                 for process in processes:
-
                     process_lines.append(
-                        f"{process['name']} | "
-                        f"CPU: {process['cpu']}% | "
-                        f"RAM: {process['ram']} MB"
+                        f"{process['name']} | CPU: {process['cpu']}% | RAM: {process['ram']} MB"
                     )
 
-                self.process_box.setPlainText(
-                    "\n".join(process_lines)
-                )
+                self.process_box.setPlainText("\n".join(process_lines))
+                if hasattr(self.ai, "get_last_action"):
+                    last_action = self.ai.get_last_action()
 
             except Exception:
-
-                self.process_box.setPlainText(
-                    "Processes unavailable."
-                )
+                self.process_box.setPlainText("Processes unavailable.")
 
         except Exception as error:
+            self.issues_box.setPlainText(str(error))
 
-            self.issues_box.setPlainText(
-                str(error)
-            )
+            if hasattr(self.ai, "get_last_action"):
+                last_action = self.ai.get_last_action()
+
+            if last_action:
+                self.last_action_label.setText(
+                    f"Last Action: {last_action['action']} - {last_action['details']}"
+                )
+            else:
+                self.last_action_label.setText("Last Action: None")

@@ -55,3 +55,12 @@ class History:
 
     def get_all(self):
         return self._load()
+
+    def get_last_action(self):
+        history = self.get_all()
+
+        if not history:
+            return None
+
+        return history[-1]
+    

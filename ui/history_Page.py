@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import QTimer
 
+from ui.scrollable_page import create_scrollable_page
+
 
 class HistoryPage(QWidget):
 
@@ -28,7 +30,9 @@ class HistoryPage(QWidget):
 
     def setup_ui(self):
 
-        layout = QVBoxLayout(self)
+        self.scroll_area, self.content_widget, layout = (
+            create_scrollable_page(self)
+        )
 
         title = QLabel("History")
         title.setStyleSheet("""
