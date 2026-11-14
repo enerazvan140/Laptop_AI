@@ -8,3 +8,4 @@ venv/
 logs/
 cache/
 temp/
+save_project.bat
