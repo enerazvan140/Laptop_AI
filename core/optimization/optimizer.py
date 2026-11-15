@@ -1,6 +1,8 @@
 import os
 import tempfile
 from pathlib import Path
+import subprocess
+import psutil
 
 
 class OptimizationEngine:
@@ -8,14 +10,66 @@ class OptimizationEngine:
         pass
 
     def optimize_memory(self):
-        """
-        Placeholder pentru optimizare RAM.
-        """
+        try:
+            high_memory_processes = []
 
-        return {
-            "success": True,
-            "message": "Memory optimization completed."
-        }
+            for proc in psutil.process_iter(
+                ["pid", "name", "memory_info"]
+            ):
+                try:
+                    ram_mb = (
+                        proc.info["memory_info"].rss
+                        / 1024
+                        / 1024
+                    )
+
+                    if ram_mb > 500:
+                        high_memory_processes.append({
+                            "pid": proc.info["pid"],
+                            "name": proc.info["name"],
+                            "ram": round(ram_mb, 2)
+                        })
+
+                except (
+                    psutil.NoSuchProcess,
+                    psutil.AccessDenied,
+                    psutil.ZombieProcess,
+                ):
+                    continue
+
+            high_memory_processes.sort(
+                key=lambda p: p["ram"],
+                reverse=True
+            )
+
+            if not high_memory_processes:
+                return {
+                    "success": True,
+                    "message": "No high memory processes found."
+                }
+
+            top = high_memory_processes[:5]
+
+            text = "\n".join(
+                [
+                    f"{p['name']} ({p['ram']} MB)"
+                    for p in top
+                ]
+            )
+
+            return {
+                "success": True,
+                "message": (
+                    "Top RAM consumers:\n"
+                    + text
+                )
+            }
+
+        except Exception as error:
+            return {
+                "success": False,
+                "message": str(error)
+            }
 
     def clear_temp(self):
         """
@@ -48,14 +102,23 @@ class OptimizationEngine:
             }
 
     def flush_dns(self):
-        """
-        Placeholder pentru DNS Flush.
-        """
+        try:
+            result = subprocess.run(
+                ["ipconfig", "/flushdns"],
+                capture_output=True,
+                text=True
+            )
 
-        return {
-            "success": True,
-            "message": "DNS cache flushed."
-        }
+            return {
+                "success": result.returncode == 0,
+                "message": result.stdout or result.stderr
+            }
+
+        except Exception as error:
+            return {
+                "success": False,
+                "message": str(error)
+            }
 
     def optimize_startup(self):
         """
