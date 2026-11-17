@@ -6,31 +6,31 @@ from core.models.issue import Issue
 
 def make_engine():
     engine = AIEngine.__new__(AIEngine)
-    engine.monitor = SimpleNamespace(
+    setattr(engine, "monitor", SimpleNamespace(
         process_manager=SimpleNamespace(
             get_processes=lambda: [{"pid": 1}],
             kill_process=lambda pid: pid == 1,
         ),
         get_snapshot=lambda: "snapshot",
-    )
-    engine.diagnostics = SimpleNamespace(
+    ))
+    setattr(engine, "diagnostics", SimpleNamespace(
         analyze=lambda snapshot: [
             Issue("HIGH_CPU", "CPU high", "Usage is high.", "high"),
             Issue("LOW_RAM", "RAM low", "Memory is low.", "low"),
         ]
-    )
-    engine.knowledge = SimpleNamespace(
+    ))
+    setattr(engine, "knowledge", SimpleNamespace(
         get_recommendations=lambda issues: [{"code": item.code} for item in issues],
         get_action=lambda code: "OPTIMIZE_MEMORY" if code == "HIGH_CPU" else None,
-    )
-    engine.optimizer = SimpleNamespace(
+    ))
+    setattr(engine, "optimizer", SimpleNamespace(
         execute=lambda action: {"success": True, "message": action}
-    )
-    engine.history = SimpleNamespace(add=lambda **record: None, get_all=lambda: [])
-    engine.memory = SimpleNamespace(
+    ))
+    setattr(engine, "history", SimpleNamespace(add=lambda **record: None, get_all=lambda: []))
+    setattr(engine, "memory", SimpleNamespace(
         record=lambda **record: None,
         get_stats=lambda code: {"count": 1},
-    )
+    ))
     engine.auto_fix_enabled = False
     engine.ai_recommendations_enabled = True
     engine.refresh_interval = 2000
@@ -60,8 +60,12 @@ def test_ai_engine_scores_health_and_maps_score_to_status():
 def test_ai_engine_fixes_known_issue_and_skips_unknown_issue():
     engine = make_engine()
     recorded = []
-    engine.history.add = lambda **record: recorded.append(record)
-    engine.memory.record = lambda **record: recorded.append(record)
+    setattr(engine.history, "add", lambda **record: recorded.append(record))
+    engine.memory.record = lambda issue, action, success: recorded.append({
+        "issue": issue,
+        "action": action,
+        "success": success,
+    })
 
     assert engine.fix_issue("HIGH_CPU") == {
         "success": True,
@@ -99,7 +103,7 @@ def test_ai_engine_auto_fix_only_runs_for_critical_issues_when_enabled():
         Issue("CRITICAL_RAM", "RAM critical", "Memory is full.", "critical"),
     ]
     fixed = []
-    engine.fix_issue = fixed.append
+    engine.fix_issue = lambda issue_code: (fixed.append(issue_code) or {})
 
     engine.auto_fix()
     assert fixed == []

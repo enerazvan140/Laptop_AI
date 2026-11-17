@@ -31,17 +31,17 @@ def test_resource_diagnostics_report_threshold_issues(
 
 
 @pytest.mark.parametrize(
-    ("diagnostic", "metric"),
+    "diagnostic",
     [
-        (CpuDiagnostic(), "cpu"),
-        (RamDiagnostic(), "ram"),
-        (DiskDiagnostic(), "disk"),
+        CpuDiagnostic(),
+        RamDiagnostic(),
+        DiskDiagnostic(),
     ],
 )
-def test_resource_diagnostics_do_not_report_below_warning_threshold(
-    diagnostic, metric
-):
-    assert diagnostic.analyze(Snapshot(**{metric: 84.9})) == []
+def test_resource_diagnostics_do_not_report_below_warning_threshold(diagnostic):
+    snapshot = Snapshot(cpu=84.9, ram=84.9, disk=84.9)
+
+    assert diagnostic.analyze(snapshot) == []
 
 
 def test_battery_diagnostic_only_reports_low_unplugged_battery():
