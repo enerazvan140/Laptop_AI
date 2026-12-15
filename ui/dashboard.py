@@ -26,9 +26,11 @@ class DashboardPage(QWidget):
         self.timer.timeout.connect(
             self.update_dashboard
         )
-        self.timer.start(2000)
+# TEST DE PERFORMANTA
+# Dezactivam temporar actualizarea automata
 
-        self.update_dashboard()
+# self.timer.start(5000)
+# QTimer.singleShot(0, self.update_dashboard)
 
     def setup_ui(self):
 
@@ -355,12 +357,22 @@ class DashboardPage(QWidget):
         except Exception as error:
             self.issues_box.setPlainText(str(error))
 
+        # LAST ACTION
+        try:
             if hasattr(self.ai, "get_last_action"):
                 last_action = self.ai.get_last_action()
 
-            if last_action:
-                self.last_action_label.setText(
-                    f"Last Action: {last_action['action']} - {last_action['details']}"
-                )
-            else:
-                self.last_action_label.setText("Last Action: None")
+                if last_action:
+                    self.last_action_label.setText(
+                        f"Last Action: {last_action['action']} - "
+                        f"{last_action['details']}"
+                    )
+                else:
+                    self.last_action_label.setText(
+                        "Last Action: None"
+                    )
+
+        except Exception as error:
+            self.last_action_label.setText(
+                f"Last Action Error: {error}"
+            )

@@ -8,5 +8,10 @@
         "timestamp": "2026-11-15T08:58:13.021965",
         "action": "ACTION",
         "details": "FLUSH_DNS"
+    },
+    {
+        "timestamp": "2026-12-15T11:04:56.202230",
+        "action": "ACTION",
+        "details": "FLUSH_DNS"
     }
 ]

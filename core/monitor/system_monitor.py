@@ -16,7 +16,7 @@ class SystemMonitor:
 
     def get_snapshot(self) -> Snapshot:
         return Snapshot(
-            cpu=psutil.cpu_percent(interval=0.1),
+            cpu=psutil.cpu_percent(interval=None),
             ram=psutil.virtual_memory().percent,
             disk=psutil.disk_usage(
                     os.path.abspath(os.sep)

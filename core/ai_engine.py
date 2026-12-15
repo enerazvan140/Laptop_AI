@@ -4,6 +4,7 @@ from core.knowledge.knowledge_base import KnowledgeBase
 from core.optimization.optimizer import OptimizationEngine
 from core.memory.history import History
 from core.memory.experience import Experience
+import time
 
 
 class AIEngine:
@@ -30,6 +31,8 @@ class AIEngine:
 
         self.auto_fix_enabled = False
         self.fixed_issues = set()
+        self.last_fix_attempt = {}
+        self.auto_fix_cooldown = 300
 
         self.ai_recommendations_enabled = True
 
@@ -191,39 +194,47 @@ class AIEngine:
     # --------------------------------------------------
 
     def auto_fix(self):
-
         if not self.auto_fix_enabled:
             return []
 
-        if not hasattr(self, "fixed_issues"):
-            self.fixed_issues = set()
-
         executed_fixes = []
-
         issues = self.get_issues()
 
         for issue in issues:
-
             if issue.severity.lower() != "critical":
                 continue
 
             if issue.code in self.fixed_issues:
                 continue
 
-            result = self.fix_issue(
-                issue.code
+            current_time = time.monotonic()
+
+            last_attempt = self.last_fix_attempt.get(
+                issue.code, float("-inf")
             )
 
-            success = False
-            if isinstance(result, dict):
-                success = bool(result.get("success"))
-            elif result is not None:
-                success = bool(result)
+            if current_time - last_attempt < self.auto_fix_cooldown:
+                continue
+
+            # Înregistrăm încercarea înainte de executare.
+            self.last_fix_attempt[issue.code] = current_time
+
+            try:
+                result = self.fix_issue(issue.code)
+            except Exception as error:
+                result = {
+                    "success": False,
+                    "message": str(error)
+                }
+
+            success = (
+                bool(result.get("success"))
+                if isinstance(result, dict)
+                else False
+            )
 
             if success:
-                self.fixed_issues.add(
-                    issue.code
-                )
+                self.fixed_issues.add(issue.code)
 
             executed_fixes.append({
                 "issue": issue.code,
