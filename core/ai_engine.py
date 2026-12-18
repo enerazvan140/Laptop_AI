@@ -131,15 +131,50 @@ class AIEngine:
     # --------------------------------------------------
 
     def get_system_report(self):
+        # Colectam informatiile o singura data
+        snapshot = self.get_snapshot()
+
+        # Executam diagnosticarea o singura data
+        issues = self.diagnostics.analyze(snapshot)
+
+        # Generam recomandarile
+        recommendations = self.knowledge.get_recommendations(issues)
+
+        # Calculam scorul de sanatate
+        score = 100
+
+        for issue in issues:
+            severity = issue.severity.lower()
+
+            if severity == "critical":
+                score -= 25
+            elif severity == "high":
+                score -= 15
+            elif severity == "medium":
+                score -= 10
+            elif severity == "low":
+                score -= 5
+
+        health = max(score, 0)
+
+        # Determinam starea sistemului
+        if health >= 90:
+            status = "Excellent"
+        elif health >= 75:
+            status = "Good"
+        elif health >= 50:
+            status = "Warning"
+        else:
+            status = "Critical"
 
         return {
-            "health": self.get_health_score(),
-            "status": self.get_system_status(),
-            "snapshot": self.get_snapshot(),
-            "issues": self.get_issues(),
-            "recommendations":
-                self.get_recommendations()
+            "health": health,
+            "status": status,
+            "snapshot": snapshot,
+            "issues": issues,
+            "recommendations": recommendations
         }
+
 
     # --------------------------------------------------
     # OPTIMIZATION

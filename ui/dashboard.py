@@ -1,3 +1,5 @@
+import time
+
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -8,8 +10,8 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from PySide6.QtCore import QTimer
 
+from PySide6.QtCore import QTimer
 from ui.scrollable_page import create_scrollable_page
 
 
@@ -26,11 +28,9 @@ class DashboardPage(QWidget):
         self.timer.timeout.connect(
             self.update_dashboard
         )
-# TEST DE PERFORMANTA
-# Dezactivam temporar actualizarea automata
 
-# self.timer.start(5000)
-# QTimer.singleShot(0, self.update_dashboard)
+        self.timer.start(2000)
+        QTimer.singleShot(1000, self.update_dashboard)
 
     def setup_ui(self):
 
@@ -238,6 +238,26 @@ class DashboardPage(QWidget):
             self.last_action_label.setText(
                 f"Error: {error}"
             )
+
+    def collect_dashboard_data(self):
+        start = time.perf_counter()
+
+        report = self.ai.get_system_report()
+        processes = self.ai.get_processes()[:5]
+
+        print(
+            f"[PERF] Dashboard data: "
+            f"{time.perf_counter() - start:.2f}s"
+        )
+
+        return {
+            "snapshot": report["snapshot"],
+            "issues": report["issues"],
+            "recommendations": report["recommendations"],
+            "health": report["health"],
+            "status": report["status"],
+            "processes": processes,
+        }
 
     def update_dashboard(self):
 
