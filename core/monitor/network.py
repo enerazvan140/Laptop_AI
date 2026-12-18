@@ -3,6 +3,9 @@ import socket
 
 
 class NetworkMonitor:
+    def __init__(self):
+        self._last_traffic = None
+
 
     def get_interfaces(self):
         interfaces = []
@@ -32,10 +35,18 @@ class NetworkMonitor:
         return interfaces
 
     def get_traffic(self):
-
         counters = psutil.net_io_counters()
+        if counters is None:
+            return {
+                "available": False,
+                "download_mb": 0,
+                "upload_mb": 0,
+                "bytes_recv": 0,
+                "bytes_sent": 0,
+            }
 
         return {
+            "available": True,
             "download_mb": round(
                 counters.bytes_recv / 1048576, 2
             ),
@@ -48,11 +59,41 @@ class NetworkMonitor:
 
     def get_network(self):
         traffic = self.get_traffic()
+        if not traffic.get("available", True):
+            return {
+                "available": False,
+                "connected": self.get_connection_status(),
+                "sent": 0,
+                "received": 0,
+                "traffic_sampled": False,
+                "sent_delta": 0,
+                "received_delta": 0,
+            }
+
+        sent = traffic["bytes_sent"]
+        received = traffic["bytes_recv"]
+        last_traffic = self._last_traffic
+        sampled = last_traffic is not None
+        sent_delta = (
+            max(0, sent - last_traffic[0])
+            if last_traffic is not None
+            else 0
+        )
+        received_delta = (
+            max(0, received - last_traffic[1])
+            if last_traffic is not None
+            else 0
+        )
+        self._last_traffic = (sent, received)
 
         return {
+            "available": True,
             "connected": self.get_connection_status(),
-            "sent": traffic["bytes_sent"],
-            "received": traffic["bytes_recv"],
+            "sent": sent,
+            "received": received,
+            "traffic_sampled": sampled,
+            "sent_delta": sent_delta,
+            "received_delta": received_delta,
         }
 
     def get_connection_status(self):
@@ -65,11 +106,11 @@ class NetworkMonitor:
     def has_internet(self):
 
         try:
-            socket.create_connection(
+            with socket.create_connection(
                 ("8.8.8.8", 53),
                 timeout=2
-            )
-            return True
+            ):
+                return True
 
         except OSError:
             return False

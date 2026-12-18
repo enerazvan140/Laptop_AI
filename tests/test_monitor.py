@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import psutil
 
+from core.diagnostics.network_diagnostic import NetworkDiagnostic
 from core.monitor.battery import BatteryMonitor
 from core.monitor.network import NetworkMonitor
 from core.monitor.processes import ProcessManager
@@ -73,6 +74,7 @@ def test_network_monitor_reports_traffic_and_connection(monkeypatch):
     monitor = NetworkMonitor()
 
     assert monitor.get_traffic() == {
+        "available": True,
         "download_mb": 2.0,
         "upload_mb": 0.5,
         "bytes_recv": 2_097_152,
@@ -96,21 +98,72 @@ def test_network_monitor_combines_connectivity_and_traffic(monkeypatch):
     )
 
     assert monitor.get_network() == {
+        "available": True,
+        "available": True,
         "connected": True,
         "sent": 524_288,
         "received": 2_097_152,
+        "traffic_sampled": False,
+        "sent_delta": 0,
+        "received_delta": 0,
     }
+
+
+def test_network_monitor_reports_interval_traffic_after_initial_sample(monkeypatch):
+    monitor = NetworkMonitor()
+    values = iter((
+        {"bytes_sent": 100, "bytes_recv": 200},
+        {"bytes_sent": 125, "bytes_recv": 260},
+        {"bytes_sent": 125, "bytes_recv": 260},
+    ))
+    monkeypatch.setattr(monitor, "get_traffic", lambda: next(values))
+    monkeypatch.setattr(monitor, "get_connection_status", lambda: True)
+
+    initial = monitor.get_network()
+    active = monitor.get_network()
+    idle = monitor.get_network()
+
+    assert initial["traffic_sampled"] is False
+    assert active["sent_delta"] == 25
+    assert active["received_delta"] == 60
+    assert idle["sent_delta"] == 0
+    assert idle["received_delta"] == 0
+    assert idle["traffic_sampled"] is True
+
+
+def test_network_monitor_reports_unavailable_counters(monkeypatch):
+    monitor = NetworkMonitor()
+    monkeypatch.setattr(psutil, "net_io_counters", lambda: None)
+    monkeypatch.setattr(monitor, "get_connection_status", lambda: False)
+
+    snapshot = monitor.get_network()
+
+    assert snapshot["available"] is False
+    assert NetworkDiagnostic().analyze(
+        SimpleNamespace(network=snapshot)
+    )[0].code == "NETWORK_UNKNOWN"
 
 
 def test_network_monitor_checks_internet_without_making_a_real_connection(
     monkeypatch,
 ):
+    class FakeConnection:
+        closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.closed = True
+
+    connection = FakeConnection()
     monkeypatch.setattr(
         socket,
         "create_connection",
-        lambda address, timeout: object(),
+        lambda address, timeout: connection,
     )
     assert NetworkMonitor().has_internet() is True
+    assert connection.closed is True
 
     def fail_connection(address, timeout):
         raise OSError("offline")
@@ -156,6 +209,24 @@ def test_process_manager_sorts_processes_by_cpu_and_skips_inaccessible(
         {"pid": 2, "name": "busy", "cpu": 30.0, "ram": 2.0},
         {"pid": 1, "name": "idle", "cpu": 1.0, "ram": 1.0},
     ]
+
+
+def test_process_manager_uses_cpu_sample_from_process_info(monkeypatch):
+    class SampledProcess:
+        info = {
+            "pid": 7,
+            "name": "sampled",
+            "cpu_percent": 27.5,
+            "memory_info": SimpleNamespace(rss=1_048_576),
+        }
+
+    monkeypatch.setattr(
+        psutil,
+        "process_iter",
+        lambda attrs: [SampledProcess()],
+    )
+
+    assert ProcessManager().get_processes()[0]["cpu"] == 27.5
 
 
 def test_process_manager_returns_false_when_process_cannot_be_terminated(

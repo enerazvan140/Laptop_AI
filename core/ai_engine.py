@@ -4,7 +4,11 @@ from core.knowledge.knowledge_base import KnowledgeBase
 from core.optimization.optimizer import OptimizationEngine
 from core.memory.history import History
 from core.memory.experience import Experience
+from core.logger import Logger
+from utils.helpers import safe_load_json
+from utils.paths import get_app_data_dir
 import time
+import json
 
 
 class AIEngine:
@@ -12,20 +16,22 @@ class AIEngine:
     def __init__(self):
 
         # Core systems
+        self.logger = Logger()
+        self.logger.info("AIEngine initialized")
 
         self.monitor = SystemMonitor()
 
         self.diagnostics = DiagnosticEngine()
 
-        self.knowledge = KnowledgeBase()
+        self.knowledge = KnowledgeBase(logger=self.logger)
 
         self.optimizer = OptimizationEngine()
 
         # Memory
 
-        self.history = History()
+        self.history = History(logger=self.logger)
 
-        self.memory = Experience()
+        self.memory = Experience(logger=self.logger)
 
         # Settings
 
@@ -37,6 +43,8 @@ class AIEngine:
         self.ai_recommendations_enabled = True
 
         self.refresh_interval = 2000
+        self.settings_file = get_app_data_dir() / "settings.json"
+        self._load_settings()
 
     # --------------------------------------------------
     # MONITOR
@@ -76,12 +84,23 @@ class AIEngine:
     # --------------------------------------------------
 
     def get_recommendations(self):
+        if not self.ai_recommendations_enabled:
+            return []
 
         issues = self.get_issues()
 
-        return self.knowledge.get_recommendations(
-            issues
+        return self._serialize_recommendations(
+            self.knowledge.get_recommendations(issues)
         )
+
+    @staticmethod
+    def _serialize_recommendations(recommendations):
+        return [
+            recommendation.to_dict()
+            if hasattr(recommendation, "to_dict")
+            else recommendation
+            for recommendation in recommendations
+        ]
 
     # --------------------------------------------------
     # HEALTH
@@ -138,7 +157,13 @@ class AIEngine:
         issues = self.diagnostics.analyze(snapshot)
 
         # Generam recomandarile
-        recommendations = self.knowledge.get_recommendations(issues)
+        recommendations = (
+            self._serialize_recommendations(
+                self.knowledge.get_recommendations(issues)
+            )
+            if self.ai_recommendations_enabled
+            else []
+        )
 
         # Calculam scorul de sanatate
         score = 100
@@ -181,10 +206,11 @@ class AIEngine:
     # --------------------------------------------------
 
     def execute_action(self, action_code):
-
-        result = self.optimizer.execute(
-            action_code
-        )
+        try:
+            result = self.optimizer.execute(action_code)
+        except Exception as error:
+            self.logger.exception(f"Action failed: {action_code}")
+            result = {"success": False, "message": str(error)}
 
         self.history.add(
             action="ACTION",
@@ -228,15 +254,28 @@ class AIEngine:
     # AUTO FIX
     # --------------------------------------------------
 
-    def auto_fix(self):
+    def auto_fix(self, issues=None):
         if not self.auto_fix_enabled:
             return []
 
+        if not hasattr(self, "fixed_issues"):
+            self.fixed_issues = set()
+
+        if not hasattr(self, "last_fix_attempt"):
+            self.last_fix_attempt = {}
+
+        if not hasattr(self, "auto_fix_cooldown"):
+            self.auto_fix_cooldown = 300
+
         executed_fixes = []
-        issues = self.get_issues()
+        if issues is None:
+            issues = self.get_issues()
 
         for issue in issues:
             if issue.severity.lower() != "critical":
+                continue
+
+            if not self.knowledge.get_action(issue.code):
                 continue
 
             if issue.code in self.fixed_issues:
@@ -257,6 +296,8 @@ class AIEngine:
             try:
                 result = self.fix_issue(issue.code)
             except Exception as error:
+                if hasattr(self, "logger"):
+                    self.logger.exception(f"Auto fix failed for {issue.code}")
                 result = {
                     "success": False,
                     "message": str(error)
@@ -301,7 +342,29 @@ class AIEngine:
         self,
         enabled: bool
     ):
+        if enabled and not self.has_auto_fix_actions():
+            logger = getattr(self, "logger", None)
+            if logger is not None:
+                logger.warning(
+                    "Auto Fix was not enabled because no safe actions are configured."
+                )
+            self.auto_fix_enabled = False
+            return
+
+        previous = self.auto_fix_enabled
         self.auto_fix_enabled = enabled
+        try:
+            self._save_settings()
+        except Exception:
+            self.auto_fix_enabled = previous
+            raise
+
+    def has_auto_fix_actions(self):
+        if not hasattr(self, "knowledge"):
+            return False
+        if not hasattr(self.knowledge, "has_automatic_actions"):
+            return True
+        return self.knowledge.has_automatic_actions()
 
     def get_auto_fix(self):
         return self.auto_fix_enabled
@@ -310,7 +373,15 @@ class AIEngine:
         self,
         interval
     ):
+        if isinstance(interval, bool) or not isinstance(interval, int) or interval <= 0:
+            raise ValueError("Refresh interval must be a positive integer.")
+        previous = self.refresh_interval
         self.refresh_interval = interval
+        try:
+            self._save_settings()
+        except Exception:
+            self.refresh_interval = previous
+            raise
 
     def get_refresh_interval(self):
         return self.refresh_interval
@@ -319,7 +390,91 @@ class AIEngine:
         self,
         enabled: bool
     ):
+        previous = self.ai_recommendations_enabled
         self.ai_recommendations_enabled = enabled
+        try:
+            self._save_settings()
+        except Exception:
+            self.ai_recommendations_enabled = previous
+            raise
+
+    def _load_settings(self):
+        if not self.settings_file.exists():
+            return
+
+        try:
+            settings = safe_load_json(self.settings_file, strict=True)
+            if not isinstance(settings, dict):
+                raise ValueError("Application settings must be a JSON object.")
+
+            auto_fix = settings.get("auto_fix", self.auto_fix_enabled)
+            recommendations = settings.get(
+                "recommendations_enabled",
+                self.ai_recommendations_enabled,
+            )
+            refresh_interval = settings.get(
+                "refresh_interval",
+                self.refresh_interval,
+            )
+            if not isinstance(auto_fix, bool):
+                raise ValueError("The auto_fix setting must be a boolean.")
+            if not isinstance(recommendations, bool):
+                raise ValueError(
+                    "The recommendations_enabled setting must be a boolean."
+                )
+            if (
+                isinstance(refresh_interval, bool)
+                or not isinstance(refresh_interval, int)
+                or refresh_interval <= 0
+            ):
+                raise ValueError(
+                    "The refresh_interval setting must be a positive integer."
+                )
+
+            clear_unsafe_auto_fix = (
+                auto_fix and not self.has_auto_fix_actions()
+            )
+            if clear_unsafe_auto_fix:
+                self.logger.warning(
+                    "Saved Auto Fix setting was ignored because no safe actions are configured."
+                )
+                auto_fix = False
+
+            self.auto_fix_enabled = auto_fix
+            self.ai_recommendations_enabled = recommendations
+            self.refresh_interval = refresh_interval
+            if clear_unsafe_auto_fix:
+                self._save_settings()
+        except (OSError, ValueError, TypeError, UnicodeError) as error:
+            self.logger.exception("Could not read application settings")
+            raise ValueError(f"Could not read application settings: {error}") from error
+
+    def _save_settings(self):
+        settings_file = getattr(self, "settings_file", None)
+        if settings_file is None:
+            return
+
+        temporary_file = settings_file.with_suffix(".tmp")
+        settings = {
+            "auto_fix": self.auto_fix_enabled,
+            "recommendations_enabled": self.ai_recommendations_enabled,
+            "refresh_interval": self.refresh_interval,
+        }
+        try:
+            temporary_file.write_text(
+                json.dumps(settings, indent=4),
+                encoding="utf-8",
+            )
+            temporary_file.replace(settings_file)
+        except Exception:
+            self.logger.exception("Could not save application settings")
+            try:
+                temporary_file.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                self.logger.warning(
+                    f"Could not remove temporary settings file: {cleanup_error}"
+                )
+            raise
 
     def recommendations_enabled(self):
         return (
@@ -328,12 +483,12 @@ class AIEngine:
     def get_last_action(self):
         return self.history.get_last_action()
 
-    def reset_fixed_issues(self):
+    def reset_fixed_issues(self, issues=None):
 
-        active_issues = {
-            issue.code
-            for issue in self.get_issues()
-        }
+        if issues is None:
+            issues = self.get_issues()
+
+        active_issues = {issue.code for issue in issues}
 
         self.fixed_issues = {
             issue

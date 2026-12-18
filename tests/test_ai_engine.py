@@ -1,4 +1,8 @@
+import json
 from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
 
 from core.ai_engine import AIEngine
 from core.models.issue import Issue
@@ -94,6 +98,72 @@ def test_ai_engine_settings_are_readable_after_updates():
     assert engine.get_auto_fix() is True
     assert engine.get_refresh_interval() == 5000
     assert engine.recommendations_enabled() is False
+    assert engine.get_recommendations() == []
+
+
+def test_ai_engine_persists_settings_between_instances(tmp_path):
+    settings_file = tmp_path / "settings.json"
+    engine = make_engine()
+    engine.settings_file = settings_file
+
+    engine.set_auto_fix(True)
+    engine.set_refresh_interval(5000)
+    engine.enable_recommendations(False)
+
+    restored_engine = make_engine()
+    restored_engine.settings_file = settings_file
+    restored_engine._load_settings()
+
+    assert restored_engine.get_auto_fix() is True
+    assert restored_engine.get_refresh_interval() == 5000
+    assert restored_engine.recommendations_enabled() is False
+
+
+def test_ai_engine_rejects_nonpositive_refresh_interval():
+    engine = make_engine()
+
+    with pytest.raises(ValueError, match="positive integer"):
+        engine.set_refresh_interval(0)
+
+    assert engine.get_refresh_interval() == 2000
+
+
+def test_ai_engine_restores_previous_setting_when_save_fails():
+    engine = make_engine()
+
+    def fail_save():
+        raise OSError("disk unavailable")
+
+    engine._save_settings = fail_save
+
+    with pytest.raises(OSError, match="disk unavailable"):
+        engine.set_refresh_interval(5000)
+
+    assert engine.get_refresh_interval() == 2000
+
+
+def test_ai_engine_clears_saved_auto_fix_when_no_safe_actions_exist(tmp_path):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps({
+            "auto_fix": True,
+            "recommendations_enabled": True,
+            "refresh_interval": 2000,
+        }),
+        encoding="utf-8",
+    )
+    engine = make_engine()
+    engine.settings_file = settings_file
+    engine.knowledge.has_automatic_actions = lambda: False
+    engine.logger = cast(
+        Any,
+        SimpleNamespace(warning=lambda message: None),
+    )
+
+    engine._load_settings()
+
+    assert engine.get_auto_fix() is False
+    assert json.loads(settings_file.read_text(encoding="utf-8"))["auto_fix"] is False
 
 
 def test_ai_engine_auto_fix_only_runs_for_critical_issues_when_enabled():
@@ -103,6 +173,7 @@ def test_ai_engine_auto_fix_only_runs_for_critical_issues_when_enabled():
         Issue("CRITICAL_RAM", "RAM critical", "Memory is full.", "critical"),
     ]
     fixed = []
+    engine.knowledge.get_action = lambda issue_code: "TEST_ACTION"
     engine.fix_issue = lambda issue_code: (fixed.append(issue_code) or {})
 
     engine.auto_fix()

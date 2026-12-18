@@ -15,6 +15,7 @@ def test_main_window_builds_all_tabs_with_shared_ai(monkeypatch):
         get_health_score=lambda: 100,
         get_system_status=lambda: "Excellent",
         get_processes=lambda: [],
+        get_refresh_interval=lambda: 3000,
         history=SimpleNamespace(get_all=lambda: []),
         optimizer=SimpleNamespace(
             execute=lambda action: {"success": True, "message": action}
@@ -35,4 +36,11 @@ def test_main_window_builds_all_tabs_with_shared_ai(monkeypatch):
         window.tabs.tabText(index) for index in range(window.tabs.count())
     ] == ["Dashboard", "Assistant", "History", "Settings"]
     assert window.dashboard_page.ai is ai
+    assert (
+        window.dashboard_page.monitoring_service
+        is window.assistant_page.monitoring_service
+        is window.monitoring_service
+    )
+    assert window.monitoring_service.timer.interval() == 3000
+    assert window.history_page.timer.interval() == 3000
     window.close()

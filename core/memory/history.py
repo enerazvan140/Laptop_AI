@@ -1,11 +1,23 @@
 import json
+import threading
 from pathlib import Path
 from datetime import datetime
+from utils.helpers import safe_load_json
+from utils.paths import get_app_data_dir
 
 
 class History:
-    def __init__(self):
-        self.file = Path("data/history/history.json")
+    def __init__(self, logger=None, data_dir=None):
+        self.logger = logger
+        root = (
+            Path(data_dir).resolve()
+            if data_dir is not None
+            else get_app_data_dir()
+        )
+        self.file = root / "history" / "history.json"
+        self._cache = None
+        self._cache_signature = None
+        self._lock = threading.RLock()
 
         self.file.parent.mkdir(
             parents=True,
@@ -19,42 +31,65 @@ class History:
             )
 
     def _load(self):
-        try:
-            with open(
-                self.file,
-                "r",
-                encoding="utf-8"
-            ) as f:
-                return json.load(f)
-        except Exception:
-            return []
+        with self._lock:
+            try:
+                stat = self.file.stat()
+                signature = (stat.st_mtime_ns, stat.st_size)
+                if self._cache is not None and signature == self._cache_signature:
+                    return list(self._cache)
+
+                data = safe_load_json(self.file, default=[], strict=True)
+                if not isinstance(data, list) or any(
+                    not isinstance(item, dict)
+                    or not {"timestamp", "action", "details"}.issubset(item)
+                    for item in data
+                ):
+                    raise ValueError("Action history has an invalid structure.")
+                self._cache = data
+                self._cache_signature = signature
+                return list(data)
+            except (OSError, ValueError, UnicodeError) as error:
+                if self.logger is not None:
+                    self.logger.exception("Could not read valid action history")
+                raise ValueError(f"Could not read action history: {error}") from error
 
     def _save(self, data):
-        with open(
-            self.file,
-            "w",
-            encoding="utf-8"
-        ) as f:
-            json.dump(
-                data,
-                f,
-                indent=4,
-                ensure_ascii=False
-            )
+        with self._lock:
+            temp_file = self.file.with_suffix(".tmp")
+            try:
+                with open(temp_file, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=4, ensure_ascii=False)
+                temp_file.replace(self.file)
+                stat = self.file.stat()
+                self._cache = list(data)
+                self._cache_signature = (stat.st_mtime_ns, stat.st_size)
+            except Exception:
+                if self.logger is not None:
+                    self.logger.exception("Could not save action history")
+                try:
+                    temp_file.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    if self.logger is not None:
+                        self.logger.warning(
+                            f"Could not remove temporary history file: {cleanup_error}"
+                        )
+                raise
 
     def add(self, action, details=""):
-        history = self._load()
+        with self._lock:
+            history = self._load()
 
-        history.append({
-            "timestamp": datetime.now().isoformat(),
-            "action": action,
-            "details": details
-        })
+            history.append({
+                "timestamp": datetime.now().isoformat(),
+                "action": action,
+                "details": details
+            })
 
-        self._save(history)
+            self._save(history)
 
     def get_all(self):
-        return self._load()
+        with self._lock:
+            return self._load()
 
     def get_last_action(self):
         history = self.get_all()

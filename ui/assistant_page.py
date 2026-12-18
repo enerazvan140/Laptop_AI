@@ -8,24 +8,49 @@ from PySide6.QtWidgets import (
     QFrame
 )
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Signal, Slot
 
 from ui.scrollable_page import create_scrollable_page
+from ui.monitoring_service import MonitoringService
+from utils.helpers import format_battery_time, format_percentage, safe_text
 
 
 class AssistantPage(QWidget):
-    def __init__(self, ai):
+    analysis_updated = Signal()
+
+    def __init__(self, ai, monitoring_service=None):
         super().__init__()
 
         self.ai = ai
+        self._owns_monitoring_service = monitoring_service is None
+        self.monitoring_service = (
+            monitoring_service or MonitoringService(ai, self)
+        )
+        self._close_pending = False
 
         self.setup_ui()
+        self.timer = self.monitoring_service.timer
+        self.monitoring_service.report_updated.connect(
+            self.on_refresh_data
+        )
+        self.monitoring_service.error.connect(
+            self.on_refresh_error
+        )
 
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh_analysis)
-        self.timer.start(5000)
+    def set_refresh_interval(self, interval):
+        self.monitoring_service.set_refresh_interval(interval)
 
-        self.refresh_analysis()
+    def closeEvent(self, event):
+        if self._owns_monitoring_service:
+            if not self.monitoring_service.stop():
+                event.ignore()
+                if not self._close_pending:
+                    self._close_pending = True
+                    self.monitoring_service.shutdown_complete.connect(
+                        self.close
+                    )
+                return
+        super().closeEvent(event)
 
     def setup_ui(self):
         (
@@ -61,30 +86,33 @@ class AssistantPage(QWidget):
         main_layout.addWidget(self.container)
 
     def refresh_analysis(self):
-        try:
-            self.clear_issue_widgets()
+        self.monitoring_service.refresh()
 
-            snapshot = self.ai.get_snapshot()
-            issues = self.ai.get_issues()
-            recommendations = self.ai.get_recommendations()
+    def start_refresh_worker(self):
+        self.monitoring_service.refresh()
 
-            self.report_box.setPlainText(
-                self.build_report(
-                    snapshot,
-                    issues,
-                    recommendations
-                )
-            )
+    @Slot(dict)
+    def on_refresh_data(self, report):
+        self.show_analysis(
+            report["snapshot"],
+            report["issues"],
+            report["recommendations"],
+        )
 
-            self.build_issue_cards(
-                issues,
-                recommendations
-            )
+    @Slot(str)
+    def on_refresh_error(self, error):
+        logger = getattr(self.ai, "logger", None)
+        if logger is not None:
+            logger.error(f"Assistant refresh failed: {error}")
+        self.report_box.setPlainText(f"Assistant error:\n\n{error}")
 
-        except Exception as error:
-            self.report_box.setPlainText(
-                f"Assistant error:\n\n{error}"
-            )
+    def show_analysis(self, snapshot, issues, recommendations):
+        self.clear_issue_widgets()
+        self.report_box.setPlainText(
+            self.build_report(snapshot, issues, recommendations)
+        )
+        self.build_issue_cards(issues, recommendations)
+        self.analysis_updated.emit()
 
     def build_report(
         self,
@@ -96,17 +124,22 @@ class AssistantPage(QWidget):
 
         report.append("=== SYSTEM OVERVIEW ===\n")
 
-        report.append(f"CPU: {snapshot.cpu:.1f}%")
-        report.append(f"RAM: {snapshot.ram:.1f}%")
-        report.append(f"DISK: {snapshot.disk:.1f}%")
+        report.append(f"CPU: {format_percentage(snapshot.cpu)}")
+        report.append(f"RAM: {format_percentage(snapshot.ram)}")
+        report.append(f"DISK: {format_percentage(snapshot.disk)}")
 
-        battery_percent = snapshot.battery.get(
-            "percent",
-            "N/A"
+        battery_data = snapshot.battery or {}
+        battery_percent = battery_data.get("percent")
+        battery_text = (
+            format_percentage(battery_percent)
+            if battery_data.get("available", battery_percent is not None)
+            and battery_percent is not None
+            else "N/A"
         )
-
+        report.append(f"BATTERY: {battery_text}")
         report.append(
-            f"BATTERY: {battery_percent}%"
+            "BATTERY TIME: "
+            f"{format_battery_time(battery_data.get('seconds_left'))}"
         )
 
         report.append("")
@@ -119,7 +152,7 @@ class AssistantPage(QWidget):
 
         for issue in issues:
             report.append(
-                f"⚠ {issue.title}"
+                f"⚠ {safe_text(issue.title)}"
             )
 
         return "\n".join(report)
@@ -143,10 +176,20 @@ class AssistantPage(QWidget):
             self.issues_layout.addWidget(label)
             return
 
-        for issue, recommendation in zip(
-            issues,
-            recommendations
-        ):
+        recommendations_by_code = {
+            recommendation["code"]: recommendation
+            for recommendation in recommendations
+            if "code" in recommendation
+        }
+
+        for issue in issues:
+            recommendation = recommendations_by_code.get(issue.code)
+            if recommendation is None:
+                recommendation = {
+                    "title": issue.title,
+                    "description": issue.description,
+                    "solutions": [],
+                }
             frame = QFrame()
 
             frame.setStyleSheet("""
@@ -199,15 +242,20 @@ class AssistantPage(QWidget):
                         )
                     )
 
+            has_action = bool(recommendation.get("action"))
             fix_button = QPushButton(
                 "🔧 Fix Problem"
+                if has_action
+                else "No automatic fix available"
             )
+            fix_button.setEnabled(has_action)
 
-            fix_button.clicked.connect(
-                lambda checked=False,
-                code=issue.code:
-                self.fix_issue(code)
-            )
+            if has_action:
+                fix_button.clicked.connect(
+                    lambda checked=False,
+                    code=issue.code:
+                    self.fix_issue(code)
+                )
 
             layout.addWidget(fix_button)
 

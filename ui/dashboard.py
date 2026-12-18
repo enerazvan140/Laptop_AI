@@ -1,5 +1,3 @@
-import time
-
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -8,29 +6,62 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QGroupBox,
     QPushButton,
+    QMessageBox,
 )
 
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Signal, Slot
 from ui.scrollable_page import create_scrollable_page
+from ui.monitoring_service import MonitoringService
+from utils.helpers import (
+    clamp_percentage,
+    format_battery_time,
+    format_bytes,
+    format_percentage,
+    get_status_color,
+    safe_text,
+)
 
 
 class DashboardPage(QWidget):
+    data_updated = Signal()
 
-    def __init__(self, ai):
+    def __init__(self, ai, monitoring_service=None):
         super().__init__()
-
         self.ai = ai
+        self._owns_monitoring_service = monitoring_service is None
+        self.monitoring_service = (
+            monitoring_service
+            or MonitoringService(ai, self)
+        )
+        self._close_pending = False
 
         self.setup_ui()
-
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(
-            self.update_dashboard
+        self.timer = self.monitoring_service.timer
+        self.monitoring_service.report_updated.connect(
+            self.on_dashboard_data
+        )
+        self.monitoring_service.processes_updated.connect(
+            self.on_processes_updated
+        )
+        self.monitoring_service.error.connect(
+            self.on_dashboard_error
         )
 
-        self.timer.start(2000)
-        QTimer.singleShot(1000, self.update_dashboard)
+    def set_refresh_interval(self, interval):
+        self.monitoring_service.set_refresh_interval(interval)
+
+    def closeEvent(self, event):
+        if self._owns_monitoring_service:
+            if not self.monitoring_service.stop():
+                event.ignore()
+                if not self._close_pending:
+                    self._close_pending = True
+                    self.monitoring_service.shutdown_complete.connect(
+                        self.close
+                    )
+                return
+        super().closeEvent(event)
 
     def setup_ui(self):
 
@@ -90,6 +121,7 @@ class DashboardPage(QWidget):
 
         self.battery_label = QLabel()
         self.battery_bar = QProgressBar()
+        self.battery_time_label = QLabel()
 
         metrics_layout.addWidget(self.cpu_label)
         metrics_layout.addWidget(self.cpu_bar)
@@ -102,6 +134,7 @@ class DashboardPage(QWidget):
 
         metrics_layout.addWidget(self.battery_label)
         metrics_layout.addWidget(self.battery_bar)
+        metrics_layout.addWidget(self.battery_time_label)
 
         metrics_group.setLayout(metrics_layout)
 
@@ -138,6 +171,7 @@ class DashboardPage(QWidget):
 
         self.process_box = QTextEdit()
         self.process_box.setReadOnly(True)
+        self.process_box.setPlainText("Loading process data...")
 
         process_group = QGroupBox("Top Processes")
 
@@ -156,7 +190,7 @@ class DashboardPage(QWidget):
         actions_layout = QVBoxLayout()
 
         self.memory_button = QPushButton(
-            "Optimize Memory"
+            "Review Memory Use"
         )
 
         self.temp_button = QPushButton(
@@ -226,6 +260,17 @@ class DashboardPage(QWidget):
     def run_action(self, action):
 
         try:
+            if action == "CLEAR_TEMP":
+                answer = QMessageBox.question(
+                    self,
+                    "Confirm temporary-file cleanup",
+                    "Delete files directly inside the system temporary folder?",
+                    QMessageBox.StandardButton.Yes
+                    | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
 
             result = self.ai.execute_action(action)
 
@@ -239,160 +284,116 @@ class DashboardPage(QWidget):
                 f"Error: {error}"
             )
 
-    def collect_dashboard_data(self):
-        start = time.perf_counter()
+    def start_dashboard_worker(self):
+        self.monitoring_service.refresh()
 
-        report = self.ai.get_system_report()
-        processes = self.ai.get_processes()[:5]
+    @Slot(dict)
+    def on_dashboard_data(self, data):
+        snapshot = data["snapshot"]
+        issues = data["issues"]
+        recommendations = data["recommendations"]
+        health = data["health"]
+        status = data["status"]
 
-        print(
-            f"[PERF] Dashboard data: "
-            f"{time.perf_counter() - start:.2f}s"
+        # System Health
+        health_value = clamp_percentage(health)
+        self.health_label.setText(f"Health Score: {int(health_value)}%")
+        self.status_label.setText(f"System Status: {status}")
+        self.status_label.setStyleSheet(
+            f"color: {get_status_color(status)};"
         )
 
-        return {
-            "snapshot": report["snapshot"],
-            "issues": report["issues"],
-            "recommendations": report["recommendations"],
-            "health": report["health"],
-            "status": report["status"],
-            "processes": processes,
-        }
+        # CPU
+        cpu = clamp_percentage(snapshot.cpu)
+        self.cpu_label.setText(f"CPU: {format_percentage(cpu)}")
+        self.cpu_bar.setValue(int(cpu))
+
+        # RAM
+        ram = clamp_percentage(snapshot.ram)
+        self.ram_label.setText(f"RAM: {format_percentage(ram)}")
+        self.ram_bar.setValue(int(ram))
+
+        # Disk
+        disk = clamp_percentage(snapshot.disk)
+        self.disk_label.setText(f"Disk: {format_percentage(disk)}")
+        self.disk_bar.setValue(int(disk))
+
+        # Battery
+        battery_data = snapshot.battery or {}
+        battery = clamp_percentage(battery_data.get("percent", 0))
+        battery_text = (
+            format_percentage(battery)
+            if battery_data.get("available", True)
+            else "N/A"
+        )
+        self.battery_label.setText(f"Battery: {battery_text}")
+        self.battery_bar.setValue(int(battery))
+        self.battery_time_label.setText(
+            "Battery time remaining: "
+            f"{format_battery_time(battery_data.get('seconds_left'))}"
+        )
+
+        # Detected Issues
+        issue_lines = []
+
+        if not issues:
+            issue_lines.append("No issues detected.")
+        else:
+            for issue in issues:
+                issue_lines.append(f"⚠ {issue.title}")
+                issue_lines.append(issue.description)
+                issue_lines.append("")
+
+        self.issues_box.setPlainText("\n".join(issue_lines))
+
+        # Recommendations
+        rec_lines = []
+
+        for recommendation in recommendations:
+            rec_lines.append(recommendation["title"])
+
+            for solution in recommendation["solutions"]:
+                rec_lines.append(f"• {solution}")
+
+            rec_lines.append("")
+
+        self.recommendations_box.setPlainText("\n".join(rec_lines))
+
+        if hasattr(self.ai, "get_last_action"):
+            last_action = self.ai.get_last_action()
+            if last_action:
+                self.last_action_label.setText(
+                    f"Last Action: {last_action['action']} - "
+                    f"{last_action['details']}"
+                )
+            else:
+                self.last_action_label.setText("Last Action: None")
+
+        self.data_updated.emit()
+        print("[Dashboard] Interfata actualizata cu succes")
+
+    @Slot(list)
+    def on_processes_updated(self, processes):
+        process_lines = []
+
+        for process in processes:
+            process_lines.append(
+                f"{safe_text(process.get('name'))} | "
+                f"CPU: {format_percentage(process.get('cpu'))} | "
+                f"RAM: {format_bytes(float(process['ram']) * 1024 * 1024)}"
+            )
+
+        self.process_box.setPlainText("\n".join(process_lines))
+
+
+    @Slot(str)
+    def on_dashboard_error(self, error):
+        logger = getattr(self.ai, "logger", None)
+        if logger is not None:
+            logger.error(f"Dashboard update failed: {error}")
+        print(f"[Dashboard ERROR] {error}")
+        self.issues_box.setPlainText(f"Error: {error}")
+
 
     def update_dashboard(self):
-
-        last_action = None
-
-        try:
-
-            snapshot = self.ai.get_snapshot()
-
-            if hasattr(self.ai, "reset_fixed_issues"):
-                self.ai.reset_fixed_issues()
-
-            if hasattr(self.ai, "auto_fix"):
-                self.ai.auto_fix()
-
-            issues = self.ai.get_issues()
-            recommendations = self.ai.get_recommendations()
-            health = self.ai.get_health_score()
-            status = self.ai.get_system_status()
-
-            self.health_label.setText(
-                f"Health Score: {health}%"
-            )
-
-            self.status_label.setText(
-                f"System Status: {status}"
-            )
-
-            # CPU
-
-            self.cpu_label.setText(
-                f"CPU: {snapshot.cpu:.1f}%"
-            )
-
-            self.cpu_bar.setValue(
-                int(snapshot.cpu)
-            )
-
-            # RAM
-
-            self.ram_label.setText(
-                f"RAM: {snapshot.ram:.1f}%"
-            )
-
-            self.ram_bar.setValue(
-                int(snapshot.ram)
-            )
-
-            # Disk
-
-            self.disk_label.setText(
-                f"Disk: {snapshot.disk:.1f}%"
-            )
-
-            self.disk_bar.setValue(
-                int(snapshot.disk)
-            )
-
-            # Battery
-
-            battery = snapshot.battery.get("percent", 0)
-
-            self.battery_label.setText(
-                f"Battery: {battery}%"
-            )
-
-            self.battery_bar.setValue(
-                int(battery)
-            )
-
-            # Issues
-
-            issue_lines = []
-
-            if not issues:
-                issue_lines.append("✅ No issues detected.")
-            else:
-                for issue in issues:
-                    issue_lines.append(f"⚠ {issue.title}")
-                    issue_lines.append(issue.description)
-                    issue_lines.append("")
-
-            self.issues_box.setPlainText("\n".join(issue_lines))
-
-            # Recommendations
-
-            rec_lines = []
-
-            for recommendation in recommendations:
-                rec_lines.append(recommendation["title"])
-
-                for solution in recommendation["solutions"]:
-                    rec_lines.append(f"• {solution}")
-
-                rec_lines.append("")
-
-            self.recommendations_box.setPlainText("\n".join(rec_lines))
-
-            # Processes
-
-            try:
-                processes = self.ai.get_processes()[:5]
-                process_lines = []
-
-                for process in processes:
-                    process_lines.append(
-                        f"{process['name']} | CPU: {process['cpu']}% | RAM: {process['ram']} MB"
-                    )
-
-                self.process_box.setPlainText("\n".join(process_lines))
-                if hasattr(self.ai, "get_last_action"):
-                    last_action = self.ai.get_last_action()
-
-            except Exception:
-                self.process_box.setPlainText("Processes unavailable.")
-
-        except Exception as error:
-            self.issues_box.setPlainText(str(error))
-
-        # LAST ACTION
-        try:
-            if hasattr(self.ai, "get_last_action"):
-                last_action = self.ai.get_last_action()
-
-                if last_action:
-                    self.last_action_label.setText(
-                        f"Last Action: {last_action['action']} - "
-                        f"{last_action['details']}"
-                    )
-                else:
-                    self.last_action_label.setText(
-                        "Last Action: None"
-                    )
-
-        except Exception as error:
-            self.last_action_label.setText(
-                f"Last Action Error: {error}"
-            )
+        self.monitoring_service.refresh()

@@ -28,6 +28,10 @@ class HistoryPage(QWidget):
 
         self.load_history()
 
+    def set_refresh_interval(self, interval):
+        if interval > 0:
+            self.timer.start(interval)
+
     def setup_ui(self):
 
         self.scroll_area, self.content_widget, layout = (
@@ -77,8 +81,13 @@ class HistoryPage(QWidget):
                 return
 
             lines = []
+            if len(history) > 200:
+                lines.append(
+                    f"Showing the latest 200 of {len(history)} entries."
+                )
+                lines.append("")
 
-            for item in reversed(history):
+            for item in reversed(history[-200:]):
 
                 lines.append(
                     f"[{item['timestamp']}]"

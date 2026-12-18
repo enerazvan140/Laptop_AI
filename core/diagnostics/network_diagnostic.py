@@ -7,7 +7,7 @@ class NetworkDiagnostic:
 
         network = snapshot.network
 
-        if not network:
+        if not network or network.get("available", True) is False:
             issues.append(
                 Issue(
                     code="NETWORK_UNKNOWN",
@@ -19,15 +19,18 @@ class NetworkDiagnostic:
             return issues
 
         connected = network.get("connected", False)
-        sent = network.get("sent", 0)
-        received = network.get("received", 0)
+        if not network.get("traffic_sampled", True):
+            return issues
+
+        sent = network.get("sent_delta", network.get("sent", 0))
+        received = network.get("received_delta", network.get("received", 0))
 
         if not connected:
             issues.append(
                 Issue(
                     code="NO_NETWORK",
-                    title="Fără conexiune la internet",
-                    description="Sistemul nu pare conectat la o rețea.",
+                    title="Nicio interfață de rețea activă",
+                    description="Nu a fost detectată o interfață de rețea activă.",
                     severity="critical"
                 )
             )

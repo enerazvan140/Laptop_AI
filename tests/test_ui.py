@@ -5,12 +5,14 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from core.models.issue import Issue
 from core.models.snapshot import Snapshot
 from ui.assistant_page import AssistantPage
 from ui.dashboard import DashboardPage
+from ui.monitoring_service import MonitoringWorker
 from ui.history_Page import HistoryPage
 from ui.settings_page import SettingsPage
 
@@ -46,9 +48,29 @@ def make_ai():
     )
 
 
+def wait_for_signal(signal):
+    loop = QEventLoop()
+    signal.connect(loop.quit)
+    QTimer.singleShot(5000, loop.quit)
+    loop.exec()
+    signal.disconnect(loop.quit)
+
+
+def wait_until(predicate):
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.timeout.connect(lambda: loop.quit() if predicate() else None)
+    timer.start(10)
+    QTimer.singleShot(5000, loop.quit)
+    loop.exec()
+    timer.stop()
+
+
 def test_dashboard_refreshes_metrics_recommendations_and_processes(qt_app):
     page = DashboardPage(make_ai())
     page.timer.stop()
+    wait_for_signal(page.data_updated)
+    wait_until(lambda: "worker" in page.process_box.toPlainText())
 
     assert page.health_label.text() == "Health Score: 80%"
     assert page.cpu_label.text() == "CPU: 12.5%"
@@ -60,11 +82,71 @@ def test_dashboard_refreshes_metrics_recommendations_and_processes(qt_app):
     page.run_action("OPTIMIZE_MEMORY")
     assert page.last_action_label.text() == "Last Action: Ran OPTIMIZE_MEMORY"
     page.close()
+    assert not page.monitoring_service.is_running
+
+
+def test_dashboard_worker_runs_enabled_auto_fix_before_refresh(qt_app):
+    calls = []
+
+    class FakeAI:
+        def get_auto_fix(self):
+            return True
+
+        def reset_fixed_issues(self, issues):
+            calls.append("reset")
+
+        def auto_fix(self, issues):
+            calls.append("auto_fix")
+            return []
+
+        def get_system_report(self):
+            calls.append("report")
+            return {
+                "snapshot": Snapshot(),
+                "issues": [],
+                "recommendations": [],
+                "health": 100,
+                "status": "Excellent",
+            }
+
+        def get_processes(self):
+            calls.append("processes")
+            return []
+
+    worker = MonitoringWorker(FakeAI())
+    worker.run()
+
+    assert calls == ["report", "reset", "auto_fix", "processes"]
+
+
+def test_dashboard_worker_emits_report_before_collecting_processes(qt_app):
+    calls = []
+
+    class FakeAI:
+        def get_system_report(self):
+            return {
+                "snapshot": Snapshot(),
+                "issues": [],
+                "recommendations": [],
+                "health": 100,
+                "status": "Excellent",
+            }
+
+        def get_processes(self):
+            calls.append("processes")
+            return []
+
+    worker = MonitoringWorker(FakeAI())
+    worker.report_ready.connect(lambda report: calls.append("report"))
+    worker.run()
+
+    assert calls == ["report", "processes"]
 
 
 def test_assistant_page_formats_report_and_creates_issue_card(qt_app):
     page = AssistantPage(make_ai())
     page.timer.stop()
+    wait_for_signal(page.analysis_updated)
 
     assert "CPU: 12.5%" in page.report_box.toPlainText()
     assert "Detected issues: 1" in page.report_box.toPlainText()
@@ -95,6 +177,40 @@ def test_settings_page_keeps_ai_reference(qt_app):
     page = SettingsPage(ai)
 
     assert page.ai is ai
+    page.close()
+
+
+def test_settings_page_displays_saved_custom_refresh_interval(qt_app):
+    class SettingsAI:
+        def __init__(self):
+            self.interval = 3000
+
+        def get_auto_fix(self):
+            return False
+
+        def has_auto_fix_actions(self):
+            return True
+
+        def recommendations_enabled(self):
+            return True
+
+        def get_refresh_interval(self):
+            return self.interval
+
+        def set_refresh_interval(self, interval):
+            self.interval = interval
+
+        def set_auto_fix(self, enabled):
+            pass
+
+        def enable_recommendations(self, enabled):
+            pass
+
+    ai = SettingsAI()
+    page = SettingsPage(ai)
+
+    assert page.refresh_combo.currentText() == "3000"
+    assert ai.get_refresh_interval() == 3000
     page.close()
 
 

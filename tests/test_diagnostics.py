@@ -67,6 +67,14 @@ def test_network_diagnostic_distinguishes_unknown_offline_and_idle():
         Snapshot(network={"connected": True, "sent": 0, "received": 0})
     )[0].code == "NETWORK_IDLE"
     assert diagnostic.analyze(
+        Snapshot(network={
+            "connected": True,
+            "traffic_sampled": False,
+            "sent": 0,
+            "received": 0,
+        })
+    ) == []
+    assert diagnostic.analyze(
         Snapshot(network={"connected": True, "sent": 1, "received": 0})
     ) == []
 
@@ -86,4 +94,5 @@ def test_diagnostic_engine_collects_cpu_ram_disk_and_battery_issues():
         "CRITICAL_RAM",
         "CRITICAL_DISK",
         "LOW_BATTERY",
+        "NETWORK_UNKNOWN",
     ]

@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from core.models.issue import Issue
+from core.models.recommendation import Recommendation
 from core.models.snapshot import Snapshot
 
 
@@ -46,3 +47,25 @@ def test_snapshot_default_dicts_are_independent():
 
     assert second.battery == {}
     assert second.network == {}
+
+
+def test_recommendation_serializes_action_and_reports_solution_count():
+    recommendation = Recommendation(
+        code="HIGH_CPU",
+        title="CPU load",
+        description="Reduce CPU usage.",
+        severity="high",
+        solutions=["Close unused apps.", "Check processes."],
+        action="OPTIMIZE_MEMORY",
+    )
+
+    assert recommendation.has_action()
+    assert recommendation.get_solution_count() == 2
+    assert recommendation.to_dict() == {
+        "code": "HIGH_CPU",
+        "title": "CPU load",
+        "description": "Reduce CPU usage.",
+        "severity": "high",
+        "solutions": ["Close unused apps.", "Check processes."],
+        "action": "OPTIMIZE_MEMORY",
+    }
