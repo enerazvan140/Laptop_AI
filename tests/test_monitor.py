@@ -243,14 +243,26 @@ def test_process_manager_returns_false_when_process_cannot_be_terminated(
 def test_system_monitor_collects_snapshot_from_system_and_submonitors(
     monkeypatch,
 ):
-    monkeypatch.setattr(psutil, "cpu_percent", lambda interval: 12.5)
     monkeypatch.setattr(
-        psutil, "virtual_memory", lambda: SimpleNamespace(percent=45.0)
+        psutil,
+        "cpu_percent",
+        lambda interval, percpu: [12.5] if percpu else 12.5,
     )
+    monkeypatch.setattr(
+        psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(percent=45.0, available=1024),
+    )
+    monkeypatch.setattr(psutil, "disk_partitions", lambda all=False: [])
     monkeypatch.setattr(
         psutil, "disk_usage", lambda path: SimpleNamespace(percent=70.0)
     )
-    monitor = SystemMonitor()
+    recorded = []
+    performance_history = SimpleNamespace(
+        record=recorded.append,
+        close=lambda: None,
+    )
+    monitor = SystemMonitor(performance_history=performance_history)
     monkeypatch.setattr(monitor.battery_monitor, "get_battery", lambda: {"percent": 80})
     monkeypatch.setattr(
         monitor.network_monitor,
@@ -263,3 +275,4 @@ def test_system_monitor_collects_snapshot_from_system_and_submonitors(
     assert (snapshot.cpu, snapshot.ram, snapshot.disk) == (12.5, 45.0, 70.0)
     assert snapshot.battery == {"percent": 80}
     assert snapshot.network == {"connected": True}
+    assert recorded == [snapshot]

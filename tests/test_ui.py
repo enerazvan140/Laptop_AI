@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 from core.models.issue import Issue
 from core.models.snapshot import Snapshot
 from ui.assistant_page import AssistantPage
+from ui.charts.network_chart import NetworkChart
 from ui.dashboard import DashboardPage
 from ui.monitoring_service import MonitoringWorker
 from ui.history_Page import HistoryPage
@@ -75,6 +76,11 @@ def test_dashboard_refreshes_metrics_recommendations_and_processes(qt_app):
     assert page.health_label.text() == "Health Score: 80%"
     assert page.cpu_label.text() == "CPU: 12.5%"
     assert page.battery_bar.value() == 80
+    assert page.cpu_chart._values["CPU usage"] == [12.5]
+    assert page.ram_chart._values["RAM usage"] == [30]
+    assert page.disk_chart._values["Disk usage"] == [40]
+    assert page.battery_chart._values["Battery level"] == [80]
+    assert page.network_chart._values == {"Download": [0], "Upload": [0]}
     assert "CPU high" in page.issues_box.toPlainText()
     assert "Close unused apps." in page.recommendations_box.toPlainText()
     assert "worker" in page.process_box.toPlainText()
@@ -83,6 +89,52 @@ def test_dashboard_refreshes_metrics_recommendations_and_processes(qt_app):
     assert page.last_action_label.text() == "Last Action: Ran OPTIMIZE_MEMORY"
     page.close()
     assert not page.monitoring_service.is_running
+
+
+def test_network_chart_uses_monitor_speed_values(qt_app, capsys):
+    chart = NetworkChart()
+    chart.update_snapshot({
+        "network": {
+            "available": True,
+            "download_speed": 2048,
+            "upload_speed": 512,
+        }
+    })
+
+    assert chart._values == {"Download": [2], "Upload": [0.5]}
+    assert capsys.readouterr().out == "Download: 2.0 | Upload: 0.5\n"
+    chart.close()
+
+
+def test_network_chart_prints_zero_when_unavailable(qt_app, capsys):
+    chart = NetworkChart()
+    chart.update_snapshot({"network": {"available": False}})
+
+    assert capsys.readouterr().out == "Download: 0.0 | Upload: 0.0\n"
+    assert chart._values == {"Download": [], "Upload": []}
+    chart.close()
+
+
+def test_dashboard_success_message_is_printed_only_once(qt_app, capsys):
+    page = DashboardPage(make_ai())
+    page.timer.stop()
+    updates = []
+    page.data_updated.connect(lambda: updates.append(True))
+    wait_for_signal(page.data_updated)
+
+    message = "[Dashboard] Interfata actualizata cu succes"
+    assert capsys.readouterr().out.count(message) == 1
+
+    report = page.monitoring_service.latest_report
+    page.on_dashboard_data(report)
+    page.on_dashboard_data(report)
+
+    assert capsys.readouterr().out == (
+        "Download: 0.0 | Upload: 0.0\n"
+        "Download: 0.0 | Upload: 0.0\n"
+    )
+    assert len(updates) == 3
+    page.close()
 
 
 def test_dashboard_worker_runs_enabled_auto_fix_before_refresh(qt_app):

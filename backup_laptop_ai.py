@@ -1,9 +1,19 @@
 import os
 import shutil
 import time
+from urllib.parse import quote
 
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
+from console_output import (
+    print_backup_copied,
+    print_backup_destination,
+    print_backup_file_deleted,
+    print_backup_monitoring_started,
+    print_backup_monitoring_stopped,
+    print_backup_source,
+    print_old_backup_deleted,
+)
 
 
 SOURCE_DIR = os.path.abspath(os.path.expanduser("~/Desktop/Laptop_Ai"))
@@ -17,6 +27,7 @@ EXCLUDED_DIRS = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    "tests",
     "cache",
     "temp",
     "tmp",
@@ -61,7 +72,8 @@ def should_copy(path):
 
 def get_backup_path(src):
     relative_path = os.path.relpath(os.path.abspath(src), SOURCE_DIR)
-    return os.path.abspath(os.path.join(BACKUP_DIR, relative_path))
+    flattened_name = quote(relative_path.replace(os.sep, "/"), safe="")
+    return os.path.abspath(os.path.join(BACKUP_DIR, flattened_name))
 
 
 def is_inside_backup(path):
@@ -82,7 +94,7 @@ def copy_file(src):
 
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copy2(src, dst)
-    print("Copiat:", src)
+    print_backup_copied(src)
     return True
 
 
@@ -90,14 +102,7 @@ def remove_backup_file(path):
     dst = get_backup_path(path)
     if is_inside_backup(dst) and os.path.isfile(dst):
         os.remove(dst)
-        print("Sters din arhiva:", dst)
-
-
-def remove_backup_directory(path):
-    dst = get_backup_path(path)
-    if is_inside_backup(dst) and os.path.isdir(dst):
-        shutil.rmtree(dst)
-        print("Folder sters din arhiva:", dst)
+        print_backup_file_deleted(dst)
 
 
 class SyncHandler(FileSystemEventHandler):
@@ -111,20 +116,13 @@ class SyncHandler(FileSystemEventHandler):
 
     def on_deleted(self, event):
         if event.is_directory:
-            remove_backup_directory(event.src_path)
+            sync_project()
         else:
             remove_backup_file(event.src_path)
 
     def on_moved(self, event):
         if event.is_directory:
-            remove_backup_directory(event.src_path)
-            if is_excluded(event.dest_path):
-                return
-
-            for root, dirs, files in os.walk(os.fsdecode(event.dest_path)):
-                dirs[:] = [name for name in dirs if name not in EXCLUDED_DIRS]
-                for name in files:
-                    copy_file(os.path.join(root, name))
+            sync_project()
         else:
             remove_backup_file(event.src_path)
             copy_file(event.dest_path)
@@ -154,7 +152,7 @@ def sync_project():
             dst = os.path.normcase(os.path.abspath(os.path.join(root, name)))
             if dst not in copied_destinations:
                 os.remove(dst)
-                print("Copie veche stearsa:", dst)
+                print_old_backup_deleted(dst)
 
         for name in dirs:
             directory = os.path.join(root, name)
@@ -169,15 +167,15 @@ def main():
     observer.schedule(SyncHandler(), SOURCE_DIR, recursive=True)
     observer.start()
 
-    print("Monitorizare activa...")
-    print("Sursa:", SOURCE_DIR)
-    print("Arhiva:", BACKUP_DIR)
+    print_backup_monitoring_started()
+    print_backup_source(SOURCE_DIR)
+    print_backup_destination(BACKUP_DIR)
 
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nSe opreste monitorizarea...")
+        print_backup_monitoring_stopped()
         observer.stop()
 
     observer.join()

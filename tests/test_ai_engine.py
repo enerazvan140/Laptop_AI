@@ -54,6 +54,16 @@ def test_ai_engine_forwards_snapshot_process_and_issue_requests():
     ]
 
 
+def test_ai_engine_exposes_performance_history():
+    engine = make_engine()
+    engine.monitor.get_history = lambda limit=None: [{"cpu": 42}]
+    engine.monitor.flush_history = lambda: engine.__dict__.__setitem__("flushed", True)
+
+    assert engine.get_performance_history(limit=10) == [{"cpu": 42}]
+    engine.flush_performance_history()
+    assert engine.__dict__["flushed"] is True
+
+
 def test_ai_engine_scores_health_and_maps_score_to_status():
     engine = make_engine()
 

@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QTextEdit,
     QProgressBar,
+    QGridLayout,
     QGroupBox,
     QPushButton,
     QMessageBox,
@@ -11,8 +12,16 @@ from PySide6.QtWidgets import (
 
 
 from PySide6.QtCore import Signal, Slot
+from console_output import print_dashboard_error, print_dashboard_updated
 from ui.scrollable_page import create_scrollable_page
 from ui.monitoring_service import MonitoringService
+from ui.charts import (
+    BatteryChart,
+    CPUChart,
+    DiskChart,
+    NetworkChart,
+    RamChart,
+)
 from utils.helpers import (
     clamp_percentage,
     format_battery_time,
@@ -35,6 +44,7 @@ class DashboardPage(QWidget):
             or MonitoringService(ai, self)
         )
         self._close_pending = False
+        self._success_message_printed = False
 
         self.setup_ui()
         self.timer = self.monitoring_service.timer
@@ -47,9 +57,39 @@ class DashboardPage(QWidget):
         self.monitoring_service.error.connect(
             self.on_dashboard_error
         )
+        self._restore_performance_history()
 
     def set_refresh_interval(self, interval):
         self.monitoring_service.set_refresh_interval(interval)
+
+    def _restore_performance_history(self):
+        getter = getattr(self.ai, "get_performance_history", None)
+        if getter is None:
+            return
+
+        try:
+            records = getter(limit=self.cpu_chart.max_points)
+        except (OSError, RuntimeError, ValueError):
+            print_dashboard_error("Could not restore performance history.")
+            return
+
+        for record in records:
+            self.cpu_chart.add_value(record.get("cpu", 0))
+            self.ram_chart.add_value(record.get("ram", 0))
+            self.disk_chart.add_value(record.get("disk", 0))
+
+            battery = record.get("battery")
+            if isinstance(battery, dict) and battery.get("available", True):
+                self.battery_chart.add_value(battery.get("percent", 0))
+
+            self.network_chart.add_value(
+                record.get("download_bytes_per_sec", 0) / 1024,
+                self.network_chart.DOWNLOAD,
+            )
+            self.network_chart.add_value(
+                record.get("upload_bytes_per_sec", 0) / 1024,
+                self.network_chart.UPLOAD,
+            )
 
     def closeEvent(self, event):
         if self._owns_monitoring_service:
@@ -140,6 +180,30 @@ class DashboardPage(QWidget):
 
         self.main_layout.addWidget(metrics_group)
 
+        charts_group = QGroupBox("Performance Charts")
+        charts_layout = QGridLayout()
+        self.cpu_chart = CPUChart(charts_group)
+        self.ram_chart = RamChart(charts_group)
+        self.disk_chart = DiskChart(charts_group)
+        self.battery_chart = BatteryChart(charts_group)
+        self.network_chart = NetworkChart(charts_group)
+        charts_layout.addWidget(self.cpu_chart, 0, 0)
+        charts_layout.addWidget(self.ram_chart, 0, 1)
+        charts_layout.addWidget(self.disk_chart, 1, 0)
+        charts_layout.addWidget(self.battery_chart, 1, 1)
+        charts_layout.addWidget(self.network_chart, 2, 0, 1, 2)
+        charts_group.setLayout(charts_layout)
+        self.main_layout.addWidget(charts_group)
+
+        # MONITORIZARE AVANSATA
+        advanced_group = QGroupBox("Advanced Monitoring")
+        advanced_layout = QVBoxLayout()
+        self.advanced_box = QTextEdit()
+        self.advanced_box.setReadOnly(True)
+        self.advanced_box.setMaximumHeight(190)
+        advanced_layout.addWidget(self.advanced_box)
+        advanced_group.setLayout(advanced_layout)
+        self.main_layout.addWidget(advanced_group)
         # ISSUES CARD
 
         self.issues_box = QTextEdit()
@@ -295,6 +359,12 @@ class DashboardPage(QWidget):
         health = data["health"]
         status = data["status"]
 
+        self.cpu_chart.update_snapshot(snapshot)
+        self.ram_chart.update_snapshot(snapshot)
+        self.disk_chart.update_snapshot(snapshot)
+        self.battery_chart.update_snapshot(snapshot)
+        self.network_chart.update_snapshot(snapshot)
+
         # System Health
         health_value = clamp_percentage(health)
         self.health_label.setText(f"Health Score: {int(health_value)}%")
@@ -333,6 +403,33 @@ class DashboardPage(QWidget):
             f"{format_battery_time(battery_data.get('seconds_left'))}"
         )
 
+        core_values = getattr(snapshot, "cpu_cores", [])
+        frequency = getattr(snapshot, "cpu_frequency_mhz", None)
+        available = getattr(snapshot, "ram_available_bytes", 0)
+        partitions = getattr(snapshot, "disk_partitions", [])
+        advanced_lines = [
+            "CPU per core: " + (", ".join(format_percentage(x) for x in core_values) if core_values else "N/A"),
+            "CPU frequency: " + (f"{frequency:.0f} MHz" if frequency is not None else "N/A"),
+            "Available RAM: " + format_bytes(available),
+            "Partitions:",
+        ]
+        for partition in partitions:
+            advanced_lines.append(
+                f"{partition['mountpoint']}: {format_percentage(partition['percent'])} used, "
+                f"{format_bytes(partition['free_bytes'])} free"
+            )
+        network = snapshot.network or {}
+        download_speed = network.get(
+            "download_speed",
+            network.get("download_bytes_per_sec", 0),
+        )
+        upload_speed = network.get(
+            "upload_speed",
+            network.get("upload_bytes_per_sec", 0),
+        )
+        advanced_lines.append("Download: " + format_bytes(download_speed) + "/s")
+        advanced_lines.append("Upload: " + format_bytes(upload_speed) + "/s")
+        self.advanced_box.setPlainText("\n".join(advanced_lines))
         # Detected Issues
         issue_lines = []
 
@@ -370,7 +467,9 @@ class DashboardPage(QWidget):
                 self.last_action_label.setText("Last Action: None")
 
         self.data_updated.emit()
-        print("[Dashboard] Interfata actualizata cu succes")
+        if not self._success_message_printed:
+            print_dashboard_updated()
+            self._success_message_printed = True
 
     @Slot(list)
     def on_processes_updated(self, processes):
@@ -391,7 +490,8 @@ class DashboardPage(QWidget):
         logger = getattr(self.ai, "logger", None)
         if logger is not None:
             logger.error(f"Dashboard update failed: {error}")
-        print(f"[Dashboard ERROR] {error}")
+        else:
+            print_dashboard_error(error)
         self.issues_box.setPlainText(f"Error: {error}")
 
 

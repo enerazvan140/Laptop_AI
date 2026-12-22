@@ -13,6 +13,11 @@ class Snapshot:
 
     timestamp: datetime = field(default_factory=datetime.now)
 
+    ram_available_bytes: int = 0
+    cpu_cores: list = field(default_factory=list)
+    cpu_frequency_mhz: float | None = None
+    disk_partitions: list = field(default_factory=list)
+
     def to_dict(self) -> dict:
         return {
             "cpu": self.cpu,
@@ -20,5 +25,9 @@ class Snapshot:
             "disk": self.disk,
             "battery": self.battery,
             "network": self.network,
-            "timestamp": self.timestamp.isoformat()
+            "timestamp": self.timestamp.isoformat(),
+            "ram_available_bytes": self.ram_available_bytes,
+            "cpu_cores": self.cpu_cores,
+            "cpu_frequency_mhz": self.cpu_frequency_mhz,
+            "disk_partitions": self.disk_partitions,
         }

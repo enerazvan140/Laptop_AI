@@ -26,6 +26,10 @@ def test_snapshot_serializes_values_and_iso_timestamp():
         battery={"percent": 90},
         network={"connected": True},
         timestamp=timestamp,
+        ram_available_bytes=4096,
+        cpu_cores=[10.0, 11.0],
+        cpu_frequency_mhz=3200.0,
+        disk_partitions=[{"mountpoint": "C:\\", "percent": 30.0}],
     )
 
     assert snapshot.to_dict() == {
@@ -35,6 +39,10 @@ def test_snapshot_serializes_values_and_iso_timestamp():
         "battery": {"percent": 90},
         "network": {"connected": True},
         "timestamp": timestamp.isoformat(),
+        "ram_available_bytes": 4096,
+        "cpu_cores": [10.0, 11.0],
+        "cpu_frequency_mhz": 3200.0,
+        "disk_partitions": [{"mountpoint": "C:\\", "percent": 30.0}],
     }
 
 

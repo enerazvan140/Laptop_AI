@@ -1,10 +1,12 @@
 import psutil
 import socket
+import time
 
 
 class NetworkMonitor:
     def __init__(self):
         self._last_traffic = None
+        self._last_sample_time = None
 
 
     def get_interfaces(self):
@@ -72,6 +74,14 @@ class NetworkMonitor:
 
         sent = traffic["bytes_sent"]
         received = traffic["bytes_recv"]
+
+        now = time.monotonic()
+
+        elapsed = (
+            now - self._last_sample_time
+            if self._last_sample_time is not None
+            else 0
+        )
         last_traffic = self._last_traffic
         sampled = last_traffic is not None
         sent_delta = (
@@ -85,8 +95,21 @@ class NetworkMonitor:
             else 0
         )
         self._last_traffic = (sent, received)
+        self._last_sample_time = now
 
-        return {
+        download_speed = (
+            received_delta / elapsed
+            if elapsed > 0
+            else 0
+        )
+
+        upload_speed = (
+            sent_delta / elapsed
+            if elapsed > 0
+            else 0
+        )
+
+        network = {
             "available": True,
             "connected": self.get_connection_status(),
             "sent": sent,
@@ -95,6 +118,10 @@ class NetworkMonitor:
             "sent_delta": sent_delta,
             "received_delta": received_delta,
         }
+        if sampled:
+            network["download_speed"] = download_speed
+            network["upload_speed"] = upload_speed
+        return network
 
     def get_connection_status(self):
 

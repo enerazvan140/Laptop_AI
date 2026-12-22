@@ -79,6 +79,9 @@ def format_battery_time(seconds):
 
         seconds = float(seconds)
 
+        if seconds >= 4294967294:
+            return "Necunoscut"
+
         if not math.isfinite(seconds) or seconds < 0:
             return "Necunoscut"
 

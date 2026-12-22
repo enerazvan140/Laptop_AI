@@ -1,5 +1,7 @@
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
+from console_output import print_error, print_module_error
 from utils.paths import get_app_data_dir
 
 
@@ -37,10 +39,18 @@ class Logger:
         self.logger.warning(message)
 
     def error(self, message):
-        self.logger.error(message)
+        underlying_error = getattr(self.logger, "error", None)
+        if underlying_error is not None:
+            underlying_error(message)
+        print_error(message)
 
     def debug(self, message):
         self.logger.debug(message)
 
     def exception(self, message):
         self.logger.exception(message)
+        error = sys.exc_info()[1]
+        if error is None:
+            print_error(message)
+        else:
+            print_module_error(self.logger.name, error, message)

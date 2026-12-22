@@ -53,6 +53,20 @@ class AIEngine:
     def get_snapshot(self):
         return self.monitor.get_snapshot()
 
+    def close(self):
+        self.monitor.close()
+
+    def get_performance_history(self, limit=None):
+        getter = getattr(self.monitor, "get_history", None)
+        if getter is None:
+            return []
+        return getter(limit=limit)
+
+    def flush_performance_history(self):
+        flusher = getattr(self.monitor, "flush_history", None)
+        if flusher is not None:
+            flusher()
+
     def get_processes(self):
         try:
             return self.monitor.process_manager.get_processes()

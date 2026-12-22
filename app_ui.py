@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 import time
 from core.logger import Logger
+from console_output import print_performance
 
 from core.ai_engine import AIEngine
 
@@ -30,12 +31,12 @@ class LaptopAI(QMainWindow):
 
         t = time.perf_counter()
         self.ai = AIEngine()
-        print(f"[PERF] AIEngine: {time.perf_counter() - t:.2f}s")
+        print_performance("AIEngine", time.perf_counter() - t)
         self.monitoring_service = MonitoringService(self.ai, self)
 
         t = time.perf_counter()
         self.init_ui()
-        print(f"[PERF] init_ui: {time.perf_counter() - t:.2f}s")
+        print_performance("init_ui", time.perf_counter() - t)
 
     def init_ui(self):
         central_widget = QWidget()
@@ -60,25 +61,25 @@ class LaptopAI(QMainWindow):
             self.ai,
             self.monitoring_service,
         )
-        print(f"[PERF] Dashboard: {time.perf_counter() - t:.2f}s")
+        print_performance("Dashboard", time.perf_counter() - t)
 
         t = time.perf_counter()
         self.assistant_page = AssistantPage(
             self.ai,
             self.monitoring_service,
         )
-        print(f"[PERF] Assistant: {time.perf_counter() - t:.2f}s")
+        print_performance("Assistant", time.perf_counter() - t)
 
         t = time.perf_counter()
         self.history_page = HistoryPage(self.ai)
         self.history_page.set_refresh_interval(
             self.ai.get_refresh_interval()
         )
-        print(f"[PERF] History: {time.perf_counter() - t:.2f}s")
+        print_performance("History", time.perf_counter() - t)
 
         t = time.perf_counter()
         self.settings_page = SettingsPage(self.ai)
-        print(f"[PERF] Settings: {time.perf_counter() - t:.2f}s")
+        print_performance("Settings", time.perf_counter() - t)
 
         # Adaugam paginile in interfata
         self.tabs.addTab(self.dashboard_page, "Dashboard")
@@ -99,5 +100,7 @@ class LaptopAI(QMainWindow):
                 )
             return
 
+        if hasattr(self.ai, "close"):
+            self.ai.close()
         self.logger.info("Application window closed")
         super().closeEvent(event)
