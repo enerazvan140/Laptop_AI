@@ -19,12 +19,7 @@ class NetworkDiagnostic:
             return issues
 
         connected = network.get("connected", False)
-        if not network.get("traffic_sampled", True):
-            return issues
-
-        sent = network.get("sent_delta", network.get("sent", 0))
-        received = network.get("received_delta", network.get("received", 0))
-
+        # Lipsa conexiunii trebuie detectata inclusiv la prima esantionare.
         if not connected:
             issues.append(
                 Issue(
@@ -34,8 +29,15 @@ class NetworkDiagnostic:
                     severity="critical"
                 )
             )
+            return issues
 
-        elif sent == 0 and received == 0:
+        if not network.get("traffic_sampled", True):
+            return issues
+
+        sent = network.get("sent_delta", network.get("sent", 0))
+        received = network.get("received_delta", network.get("received", 0))
+
+        if sent == 0 and received == 0:
             issues.append(
                 Issue(
                     code="NETWORK_IDLE",

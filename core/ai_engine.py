@@ -205,49 +205,60 @@ class AIEngine:
     # OPTIMIZATION
     # --------------------------------------------------
 
-    def execute_action(self, action_code):
+    def _run_optimization(self, action_code):
+        """Returneaza intotdeauna un rezultat compatibil cu interfata."""
         try:
             result = self.optimizer.execute(action_code)
+            if not isinstance(result, dict) or not isinstance(result.get("success"), bool):
+                raise ValueError("Optimizer returned an invalid result.")
+            return {
+                "success": result["success"],
+                "message": str(result.get("message", "")),
+            }
         except Exception as error:
-            self.logger.exception(f"Action failed: {action_code}")
-            result = {"success": False, "message": str(error)}
+            logger = getattr(self, "logger", None)
+            if logger is not None:
+                logger.exception(f"Optimization failed: {action_code}")
+            return {"success": False, "message": str(error)}
 
-        self.history.add(
-            action="ACTION",
-            details=action_code
-        )
+    def _record_action_safely(self, action, details):
+        """Erorile din istoric nu anuleaza rezultatul optimizarii."""
+        try:
+            self.history.add(action=action, details=details)
+        except Exception:
+            logger = getattr(self, "logger", None)
+            if logger is not None:
+                logger.exception("Could not record action history")
 
+    def execute_action(self, action_code):
+        result = self._run_optimization(action_code)
+        self._record_action_safely("ACTION", action_code)
         return result
 
     def fix_issue(self, issue_code):
-
-        action = self.knowledge.get_action(
-            issue_code
-        )
+        try:
+            action = self.knowledge.get_action(issue_code)
+        except Exception as error:
+            logger = getattr(self, "logger", None)
+            if logger is not None:
+                logger.exception(f"Could not resolve action for {issue_code}")
+            return {"success": False, "message": str(error)}
 
         if not action:
+            return {"success": False, "message": "No action available."}
 
-            return {
-                "success": False,
-                "message":
-                    "No action available."
-            }
-
-        result = self.optimizer.execute(
-            action
-        )
-
-        self.history.add(
-            action="FIX_ISSUE",
-            details=issue_code
-        )
-
-        self.memory.record(
-            issue=issue_code,
-            action=action,
-            success=result["success"]
-        )
-
+        result = self._run_optimization(action)
+        self._record_action_safely("FIX_ISSUE", issue_code)
+        try:
+            self.memory.record(
+                issue=issue_code,
+                action=action,
+                success=result["success"],
+            )
+        except Exception:
+            logger = getattr(self, "logger", None)
+            if logger is not None:
+                logger.exception("Could not record optimization experience")
         return result
 
     # --------------------------------------------------
