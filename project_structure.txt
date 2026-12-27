@@ -1,0 +1,279 @@
+Laptop_Ai/
+# Rol: Radacina proiectului
+# Descriere: Aplicatie desktop Python pentru monitorizarea, diagnosticarea si optimizarea laptopurilor Windows.
+├── .vscode/
+│   # Rol: Configurare dezvoltare VS Code
+│   # Descriere: Contine configurari pentru lansare, activitati automate si preferintele workspace folosite in timpul dezvoltarii.
+│   ├── launch.json
+│   │   # Rol: Configurare lansare VS Code
+│   │   # Descriere: Defineste configuratiile folosite de VS Code pentru executarea si depanarea fisierelor Python ale aplicatiei.
+│   ├── settings.json
+│   │   # Rol: Setari workspace VS Code
+│   │   # Descriere: Pastreaza preferintele editorului, interpretului Python si configurarii workspace pentru acest proiect.
+│   └── tasks.json
+│       # Rol: Automatizari VS Code
+│       # Descriere: Definește activitatile care pornesc monitorizarea, regenerarea structurii sau alte comenzi ale proiectului.
+├── core/
+│   # Rol: Nucleu al aplicatiei
+│   # Descriere: Contine motorul principal al aplicatiei, impreuna cu modulele de monitorizare, diagnosticare, baza de cunostinte, memorie, modele de date si optimizare.
+│   ├── actions/
+│   │   # Rol: Director
+│   │   # Descriere: Gruparea fisierelor aferente unei parti a proiectului.
+│   │   ├── __init__.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Fisier Python al proiectului.
+│   │   ├── executor.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: PowerPlanAdapter, ActionProposal, WindowsActionExecutor.
+│   │   └── windows_power.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: PowerPlan, WindowsPowerPlanAdapter.
+│   ├── diagnostics/
+│   │   # Rol: Diagnosticare automata
+│   │   # Descriere: Analizeaza valorile colectate de sistem pentru a identifica probleme de utilizare CPU, memorie RAM, baterie, spatiu pe disc si conectivitate la retea.
+│   │   ├── battery_diagnostic.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: BatteryDiagnostic.
+│   │   ├── cpu_diagnostic.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: CpuDiagnostic.
+│   │   ├── diagnostic_engine.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: DiagnosticEngine.
+│   │   ├── disk_diagnostic.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: DiskDiagnostic.
+│   │   ├── network_diagnostic.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: NetworkDiagnostic.
+│   │   └── ram_diagnostic.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: RamDiagnostic.
+│   ├── knowledge/
+│   │   # Rol: Baza de cunostinte
+│   │   # Descriere: Pastreaza definirile problemelor cunoscute, solutiile recomandate, codurile problemelor si regulile folosite pentru asocierea recomandarilor.
+│   │   ├── knowledge_base.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: KnowledgeBase.
+│   │   ├── problems.json
+│   │   │   # Rol: Date JSON
+│   │   │   # Descriere: Contine problemele cunoscute si codurile asociate.
+│   │   └── solutions.json
+│   │       # Rol: Date JSON
+│   │       # Descriere: Contine solutiile si recomandarile pentru probleme.
+│   ├── memory/
+│   │   # Rol: Memorie si istoric
+│   │   # Descriere: Gestioneaza memoria persistenta a aplicatiei: actiunile executate, rezultatele optizarii si experientele utile pentru deciziile viitoare.
+│   │   ├── experience.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: Experience.
+│   │   └── history.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: History.
+│   ├── models/
+│   │   # Rol: Modele de date
+│   │   # Descriere: Defineste clasele utilizate pentru reprezentarea problemelor detectate, recomandarilor, instantaneeelor sistemului si informatiilor asociate.
+│   │   ├── issue.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: Issue.
+│   │   ├── recommendation.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: Recommendation.
+│   │   └── snapshot.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: Snapshot.
+│   ├── monitor/
+│   │   # Rol: Monitorizare sistem
+│   │   # Descriere: Colecteaza in timp real date despre procesor, memorie, procese, baterie, disc, retea si istoricul performantei sistemului.
+│   │   ├── battery.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: BatteryMonitor.
+│   │   ├── network.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: NetworkMonitor.
+│   │   ├── performance_history.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: PerformanceHistory.
+│   │   ├── processes.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: ProcessManager.
+│   │   └── system_monitor.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: SystemMonitor.
+│   ├── optimization/
+│   │   # Rol: Motor de optimizare
+│   │   # Descriere: Executa actiuni administrative si de curatare, cum ar fi eliberarea memoriei, curatarea fisierelor temporare si resetarea configurarii retelei.
+│   │   └── optimizer.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: OptimizationEngine.
+│   ├── ai_engine.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: AIEngine.
+│   └── logger.py
+│       # Rol: Modul Python
+│       # Descriere: Defineste: Logger.
+├── data/
+│   # Rol: Date persistente ale aplicatiei
+│   # Descriere: Contine toate informatiile salvate local de aplicatie pentru istoric, memorie, jurnale si actualizari.
+│   ├── history/
+│   │   # Rol: Istoric actiuni
+│   │   # Descriere: Pastreaza intrarile despre actiunile utilizatorului si actiunile automate intr-un fisier JSON reutilizat la repornirea aplicatiei.
+│   │   └── history.json
+│   │       # Rol: Date JSON
+│   │       # Descriere: Pastreaza actiunile si evenimentele inregistrate.
+│   ├── knowledge/
+│   │   # Rol: Date locale de cunostinte
+│   │   # Descriere: Director rezervat pentru resursele locale necesare bazei de cunostinte si pentru extinderea informatiilor disponibile offline.
+│   ├── logs/
+│   │   # Rol: Jurnale de executie
+│   │   # Descriere: Contine logurile aplicatiei, inclusiv erorile, avertizarile si evenimentele utile pentru depanare.
+│   │   └── laptop_ai.log
+│   │       # Rol: Fisier de date
+│   │       # Descriere: Pastreaza informatii generate de aplicatie sau documentatia proiectului.
+│   ├── memory/
+│   │   # Rol: Memorie persistenta AI
+│   │   # Descriere: Pastreaza rezultatele anterioare ale operatiilor de optimizare pentru statistici si imbunatatirea recomandarilor.
+│   │   └── experiences.json
+│   │       # Rol: Date JSON
+│   │       # Descriere: Pastreaza experientele de optimizare si rezultatele lor.
+│   └── updater.py
+│       # Rol: Modul Python
+│       # Descriere: Defineste: Updater.
+├── performance/
+│   # Rol: Istoric performanta
+│   # Descriere: Pastreaza valorile istorice ale utilizarii resurselor pentru reconstruierea graficelor afisate in interfata.
+│   └── performance_history.json
+│       # Rol: Date JSON
+│       # Descriere: Pastreaza valorile istorice ale CPU, RAM, disc, baterie si retea.
+├── tests/
+│   # Rol: Teste automate pytest
+│   # Descriere: Verifica modulele principale, interfata, diagnosticele, memoria, monitorizarea, optimizarea, actualizarea si comportamentul aplicatiei.
+│   ├── test_ai_engine.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_app_ui.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_backup_laptop_ai.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_console_output.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_diagnostics.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_knowledge_base.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_main.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_memory.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_models.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_monitor.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_optimizer.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_paths.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_performance_history.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_ui.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_updater.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   └── test_windows_actions.py
+│       # Rol: Test automat
+│       # Descriere: Verifica un modul sau un comportament al aplicatiei.
+├── ui/
+│   # Rol: Interfata utilizator desktop
+│   # Descriere: Contine paginile PySide6, componentele vizuale, serviciul de monitorizare si graficele utilizate pentru prezentarea datelor.
+│   ├── charts/
+│   │   # Rol: Grafice de performanta
+│   │   # Descriere: Contine widget-urile grafice care afiseaza evolutia procesorului, memoriei RAM, discului, bateriei si traficului de retea.
+│   │   ├── __init__.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Fisier Python al proiectului.
+│   │   ├── battery_chart.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: BatteryChart.
+│   │   ├── cpu_chart.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: CPUChart.
+│   │   ├── disk_chart.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: DiskChart.
+│   │   ├── network_chart.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: NetworkChart.
+│   │   ├── performance_chart.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: PerformanceChart.
+│   │   └── ram_chart.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: RamChart.
+│   ├── assistant_page.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: AssistantPage.
+│   ├── dashboard.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: DashboardPage.
+│   ├── history_Page.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: HistoryPage.
+│   ├── monitoring_service.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: MonitoringWorker, MonitoringService.
+│   ├── scrollable_page.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: create_scrollable_page.
+│   └── settings_page.py
+│       # Rol: Modul Python
+│       # Descriere: Defineste: SettingsPage.
+├── utils/
+│   # Rol: Utilitare comune
+│   # Descriere: Contine functii reutilizabile pentru cale, validare, formatare, incarcare sigura JSON si conversii de valori.
+│   ├── helpers.py
+│   │   # Rol: Modul Python
+│   │   # Descriere: Defineste: clamp_percentage, format_percentage, format_bytes, format_battery_time, safe_load_json.
+│   └── paths.py
+│       # Rol: Modul Python
+│       # Descriere: Defineste: get_app_data_dir.
+├── .gitignore
+│   # Rol: Configurare Git ignore
+│   # Descriere: Specifică fisierele si directoarele care nu trebuie salvate in repository, precum cache-uri, medii locale si rezultate generate.
+├── app_ui.py
+│   # Rol: Controlorul ferestrei principale
+│   # Descriere: Construeste interfata desktop, organizeaza taburile Dashboard, Assistant, History si Settings si coordoneaza motorul AI cu serviciul de monitorizare.
+├── backup_laptop_ai.py
+│   # Rol: Utilitar pentru backup
+│   # Descriere: Creeaza o copie de siguranta a fisierelor sursa, datelor si configurarii proiectului, excluzand elementele temporare sau generate.
+├── console_output.py
+│   # Rol: Afisare in consola
+│   # Descriere: Formateaza si afiseaza timpii de pornire, actualizari, erori si alte informatii utile pentru executarea si depanarea aplicatiei.
+├── main.py
+│   # Rol: Punct de intrare al aplicatiei
+│   # Descriere: Initializeaza loggingul, PySide6 si QApplication, creeaza fereastra principala LaptopAI si executa bucla de evenimente Qt.
+├── pyproject.toml
+│   # Rol: Configurare build si proiect
+│   # Descriere: Defineste numele si versiunea pachetului, dependentele, modulele instalabile, scriptul laptop-ai, datele packageData si optiunile pytest.
+├── requirements.txt
+│   # Rol: Lista dependintelor runtime
+│   # Descriere: Listeaza bibliotecile externe necesare: PySide6 pentru interfata, psutil pentru sistem, pytest pentru teste si watchdog pentru monitorizare.
+├── save_project.bat
+│   # Rol: Script Windows pentru Git
+│   # Descriere: Deschide o linie de comanda in directorul proiectului si automatizeaza adaugarea modificarilor, commit-ul si confirmarea rezultatelor.
+└── update_project_structure.py
+    # Rol: Generator automat al structurii
+    # Descriere: Scaneaza proiectul, determina rolurile si descrierile, genereaza arborele cu ramuri si actualizeaza documentatia la modificari.

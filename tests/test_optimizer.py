@@ -36,24 +36,11 @@ def test_optimizer_skips_processes_without_memory_info(monkeypatch):
     assert "large (600.0 MB)" in result["message"]
 
 
-def test_flush_dns_reports_failure_when_elevation_is_required(monkeypatch):
-    import core.optimization.optimizer as optimizer_module
-
-    monkeypatch.setattr(optimizer_module.os, "name", "nt")
-    monkeypatch.setattr(
-        optimizer_module.subprocess,
-        "run",
-        lambda *args, **kwargs: SimpleNamespace(
-            returncode=1,
-            stdout="",
-            stderr="The requested operation requires elevation.",
-        ),
-    )
-
+def test_flush_dns_is_blocked_until_explicit_approval_flow():
     result = OptimizationEngine().execute("FLUSH_DNS")
 
     assert result["success"] is False
-    assert "administrator elevation is required" in result["message"]
+    assert "explicit approval flow" in result["message"]
 
 
 def test_optimizer_returns_failure_for_unknown_action():
@@ -65,7 +52,7 @@ def test_optimizer_returns_failure_for_unknown_action():
     }
 
 
-def test_clear_temp_removes_files_without_touching_subdirectories(
+def test_clear_temp_is_blocked_without_removing_files(
     tmp_path, monkeypatch
 ):
     import tempfile
@@ -78,58 +65,35 @@ def test_clear_temp_removes_files_without_touching_subdirectories(
     nested_file.write_text("keep", encoding="utf-8")
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
 
-    result = OptimizationEngine().clear_temp()
+    result = OptimizationEngine().execute("CLEAR_TEMP")
 
-    assert result == {
-        "success": True,
-        "message": "Deleted 1 temporary files.",
-    }
-    assert not temp_file.exists()
+    assert result["success"] is False
+    assert "explicit approval flow" in result["message"]
+    assert temp_file.exists()
     assert nested_file.read_text(encoding="utf-8") == "keep"
 
 
-def test_clear_temp_reports_partial_deletion_failures(tmp_path, monkeypatch):
+def test_clear_temp_direct_method_is_also_blocked(tmp_path, monkeypatch):
     import tempfile
-    from pathlib import Path
 
-    deleted_file = tmp_path / "deleted.txt"
-    deleted_file.write_text("temporary", encoding="utf-8")
-    locked_file = tmp_path / "locked.txt"
-    locked_file.write_text("temporary", encoding="utf-8")
+    temp_file = tmp_path / "keep.txt"
+    temp_file.write_text("temporary", encoding="utf-8")
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
-
-    original_unlink = Path.unlink
-
-    def unlink_with_failure(path, *args, **kwargs):
-        if path == locked_file:
-            raise PermissionError("file is in use")
-        return original_unlink(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "unlink", unlink_with_failure)
 
     result = OptimizationEngine().clear_temp()
 
-    assert result == {
-        "success": False,
-        "message": "Deleted 1 temporary files. Could not delete 1 files.",
-    }
-    assert not deleted_file.exists()
-    assert locked_file.exists()
+    assert result["success"] is False
+    assert "file-specific proposal" in result["message"]
+    assert temp_file.read_text(encoding="utf-8") == "temporary"
 
 
-def test_flush_dns_reports_timeout(monkeypatch):
-    import core.optimization.optimizer as optimizer_module
-
-    monkeypatch.setattr(optimizer_module.os, "name", "nt")
-
-    def timeout(*args, **kwargs):
-        raise optimizer_module.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
-
-    monkeypatch.setattr(optimizer_module.subprocess, "run", timeout)
-
+def test_flush_dns_direct_method_is_also_blocked():
     result = OptimizationEngine().flush_dns()
 
     assert result == {
         "success": False,
-        "message": "DNS cache flush timed out.",
+        "message": (
+            "DNS changes are disabled until they have a detailed "
+            "proposal and explicit approval flow."
+        ),
     }

@@ -75,7 +75,7 @@ class History:
                         )
                 raise
 
-    def add(self, action, details=""):
+    def add(self, action: str, details: str | dict = ""):
         with self._lock:
             history = self._load()
 

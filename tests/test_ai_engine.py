@@ -9,14 +9,18 @@ from core.models.issue import Issue
 
 
 def make_engine():
+    killed_processes = []
     engine = AIEngine.__new__(AIEngine)
     setattr(engine, "monitor", SimpleNamespace(
         process_manager=SimpleNamespace(
             get_processes=lambda: [{"pid": 1}],
-            kill_process=lambda pid: pid == 1,
+            kill_process=lambda pid: (
+                killed_processes.append(pid) or pid == 1
+            ),
         ),
         get_snapshot=lambda: "snapshot",
     ))
+    setattr(engine, "killed_processes", killed_processes)
     setattr(engine, "diagnostics", SimpleNamespace(
         analyze=lambda snapshot: [
             Issue("HIGH_CPU", "CPU high", "Usage is high.", "high"),
@@ -41,12 +45,13 @@ def make_engine():
     return engine
 
 
-def test_ai_engine_forwards_snapshot_process_and_issue_requests():
+def test_ai_engine_forwards_read_requests_but_blocks_unapproved_process_kill():
     engine = make_engine()
 
     assert engine.get_snapshot() == "snapshot"
     assert engine.get_processes() == [{"pid": 1}]
-    assert engine.kill_process(1) is True
+    assert engine.kill_process(1) is False
+    assert getattr(engine, "killed_processes") == []
     assert [issue.code for issue in engine.get_issues()] == ["HIGH_CPU", "LOW_RAM"]
     assert engine.get_recommendations() == [
         {"code": "HIGH_CPU"},
@@ -75,11 +80,8 @@ def test_ai_engine_fixes_known_issue_and_skips_unknown_issue():
     engine = make_engine()
     recorded = []
     setattr(engine.history, "add", lambda **record: recorded.append(record))
-    engine.memory.record = lambda issue, action, success: recorded.append({
-        "issue": issue,
-        "action": action,
-        "success": success,
-    })
+    memory = cast(Any, engine.memory)
+    memory.record = lambda **record: recorded.append(record)
 
     assert engine.fix_issue("HIGH_CPU") == {
         "success": True,
@@ -97,6 +99,20 @@ def test_ai_engine_fixes_known_issue_and_skips_unknown_issue():
             "success": True,
         },
     ]
+
+
+def test_ai_engine_legacy_executor_cannot_run_mutating_actions():
+    engine = make_engine()
+    executed = []
+    engine.optimizer.execute = lambda action: (
+        executed.append(action) or {"success": True, "message": action}
+    )
+
+    result = engine.execute_action("CLEAR_TEMP")
+
+    assert result["success"] is False
+    assert "explicit approval" in result["message"]
+    assert executed == []
 
 
 def test_ai_engine_settings_are_readable_after_updates():

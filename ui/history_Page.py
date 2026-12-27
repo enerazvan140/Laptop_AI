@@ -1,6 +1,7 @@
+import json
+
 from PySide6.QtWidgets import (
     QWidget,
-    QVBoxLayout,
     QLabel,
     QTextEdit,
     QPushButton
@@ -98,7 +99,17 @@ class HistoryPage(QWidget):
                 )
 
                 lines.append(
-                    f"Details: {item['details']}"
+                    "Details: "
+                    + (
+                        json.dumps(
+                            item["details"],
+                            ensure_ascii=False,
+                            indent=2,
+                            default=str,
+                        )
+                        if isinstance(item["details"], (dict, list))
+                        else str(item["details"])
+                    )
                 )
 
                 lines.append(

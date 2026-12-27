@@ -38,6 +38,57 @@ def test_experience_records_results_and_calculates_per_issue_success_rate(
     assert len(experience.get_all()) == 3
 
 
+def test_experience_lifecycle_events_do_not_skew_execution_success_rate(tmp_path):
+    experience = Experience(data_dir=tmp_path)
+
+    experience.record(
+        "POWER_PLAN_CHANGE",
+        "power_plan.change",
+        False,
+        event_type="proposed",
+        metadata={"action_id": "proposal"},
+    )
+    experience.record(
+        "POWER_PLAN_CHANGE",
+        "power_plan.change",
+        False,
+        event_type="refused",
+        metadata={"action_id": "proposal"},
+    )
+    experience.record(
+        "POWER_PLAN_CHANGE",
+        "power_plan.change",
+        True,
+        event_type="execution",
+        metadata={"action_id": "proposal", "verified": True},
+    )
+
+    assert experience.get_stats("POWER_PLAN_CHANGE") == {
+        "count": 1,
+        "success_rate": 100.0,
+    }
+    assert [item["event_type"] for item in experience.get_all()] == [
+        "proposed",
+        "refused",
+        "execution",
+    ]
+
+
+def test_history_persists_structured_action_evidence(tmp_path):
+    history = History(data_dir=tmp_path)
+    details = {
+        "action_id": "change-1",
+        "status": "verified",
+        "verification_evidence": {
+            "immediate_read": {"guid": "plan-guid"},
+        },
+    }
+
+    history.add("WINDOW_ACTION_VERIFIED", details)
+
+    assert history.get_all()[0]["details"] == details
+
+
 def test_corrupt_history_is_not_treated_as_empty_or_overwritten(tmp_path):
     history = History(data_dir=tmp_path)
     history.file.write_text("{bad json", encoding="utf-8")

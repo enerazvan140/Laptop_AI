@@ -1,3 +1,5 @@
+import json
+
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -262,7 +264,16 @@ class DashboardPage(QWidget):
         )
 
         self.dns_button = QPushButton(
-            "Flush DNS"
+            "Flush DNS (approval flow unavailable)"
+        )
+        self.temp_button.setEnabled(False)
+        self.temp_button.setToolTip(
+            "Temporary-file cleanup is disabled until it has a reversible, "
+            "file-specific approval flow."
+        )
+        self.dns_button.setEnabled(False)
+        self.dns_button.setToolTip(
+            "DNS changes are disabled until they use the Windows action approval flow."
         )
 
         actions_layout.addWidget(
@@ -285,7 +296,7 @@ class DashboardPage(QWidget):
             actions_group
         )
 
-        # LAST ACTION CARD
+        # ACTION RESULT CARD
 
         self.last_action_label = QLabel(
             "Last Action: None"
@@ -300,6 +311,18 @@ class DashboardPage(QWidget):
         self.main_layout.addWidget(
             self.last_action_label
         )
+
+        self.action_result_group = QGroupBox("Action Result")
+        action_result_layout = QVBoxLayout()
+        self.action_result_box = QTextEdit()
+        self.action_result_box.setReadOnly(True)
+        self.action_result_box.setPlainText(
+            "Status: Not run\n"
+            "No optimization action has been executed."
+        )
+        action_result_layout.addWidget(self.action_result_box)
+        self.action_result_group.setLayout(action_result_layout)
+        self.main_layout.addWidget(self.action_result_group)
 
         # SIGNALS
 
@@ -324,28 +347,55 @@ class DashboardPage(QWidget):
     def run_action(self, action):
 
         try:
-            if action == "CLEAR_TEMP":
-                answer = QMessageBox.question(
-                    self,
-                    "Confirm temporary-file cleanup",
-                    "Delete files directly inside the system temporary folder?",
-                    QMessageBox.StandardButton.Yes
-                    | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
-                if answer != QMessageBox.StandardButton.Yes:
-                    return
-
             result = self.ai.execute_action(action)
+            if isinstance(result, dict):
+                success = result.get("success")
+                status = "Success" if success is True else "Failed"
+                message = str(result.get("message", "")).strip()
+                full_result_data = result
+            else:
+                status = "Failed"
+                message = "Optimization action returned an invalid result."
+                full_result_data = {
+                    "success": False,
+                    "message": message,
+                    "raw_result": str(result),
+                }
 
+            try:
+                full_result = json.dumps(
+                    full_result_data,
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                )
+            except (TypeError, ValueError):
+                full_result = str(full_result_data)
+
+            self.action_result_box.setPlainText(
+                f"Status: {status}\n"
+                f"Action: {action}\n"
+                f"Message: {message or 'No message'}\n"
+                f"Full Result:\n{full_result}"
+            )
             self.last_action_label.setText(
-                f"Last Action: {result['message']}"
+                f"Last Action: {message or status}"
             )
 
         except Exception as error:
-
+            full_result = {
+                "success": False,
+                "message": str(error),
+            }
             self.last_action_label.setText(
                 f"Error: {error}"
+            )
+            self.action_result_box.setPlainText(
+                f"Status: Failed\n"
+                f"Action: {action}\n"
+                f"Message: {error}\n"
+                f"Full Result:\n"
+                f"{json.dumps(full_result, ensure_ascii=False, indent=2, default=str)}"
             )
 
     def start_dashboard_worker(self):
@@ -455,16 +505,6 @@ class DashboardPage(QWidget):
             rec_lines.append("")
 
         self.recommendations_box.setPlainText("\n".join(rec_lines))
-
-        if hasattr(self.ai, "get_last_action"):
-            last_action = self.ai.get_last_action()
-            if last_action:
-                self.last_action_label.setText(
-                    f"Last Action: {last_action['action']} - "
-                    f"{last_action['details']}"
-                )
-            else:
-                self.last_action_label.setText("Last Action: None")
 
         self.data_updated.emit()
         if not self._success_message_printed:

@@ -79,17 +79,23 @@ class Experience:
         self,
         issue,
         action,
-        success
+        success,
+        event_type="execution",
+        metadata=None,
     ):
         with self._lock:
             experiences = self._load()
 
-            experiences.append({
+            record = {
                 "timestamp": datetime.now().isoformat(),
                 "issue": issue,
                 "action": action,
-                "success": success
-            })
+                "success": success,
+                "event_type": event_type,
+            }
+            if metadata is not None:
+                record["metadata"] = metadata
+            experiences.append(record)
 
             self._save(experiences)
 
@@ -104,6 +110,7 @@ class Experience:
             matching = [
                 e for e in experiences
                 if e["issue"] == issue_code
+                and e.get("event_type", "execution") == "execution"
             ]
 
             if not matching:

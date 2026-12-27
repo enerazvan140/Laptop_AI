@@ -4,6 +4,7 @@ from core.knowledge.knowledge_base import KnowledgeBase
 from core.optimization.optimizer import OptimizationEngine
 from core.memory.history import History
 from core.memory.experience import Experience
+from core.actions.executor import WindowsActionExecutor
 from core.logger import Logger
 from utils.helpers import safe_load_json
 from utils.paths import get_app_data_dir
@@ -32,6 +33,12 @@ class AIEngine:
         self.history = History(logger=self.logger)
 
         self.memory = Experience(logger=self.logger)
+        self.windows_actions = WindowsActionExecutor(
+            history=self.history,
+            experience=self.memory,
+            snapshot_provider=self.get_snapshot,
+            logger=self.logger,
+        )
 
         # Settings
 
@@ -75,11 +82,13 @@ class AIEngine:
             return []
 
     def kill_process(self, pid):
-        try:
-            return self.monitor.process_manager.kill_process(pid)
-
-        except AttributeError:
-            return False
+        logger = getattr(self, "logger", None)
+        if logger is not None:
+            logger.warning(
+                f"Process termination for PID {pid} is disabled until it has "
+                "an explicit action proposal flow."
+            )
+        return False
 
     # --------------------------------------------------
     # DIAGNOSTICS
@@ -221,6 +230,18 @@ class AIEngine:
 
     def _run_optimization(self, action_code):
         """Returneaza intotdeauna un rezultat compatibil cu interfata."""
+        if not isinstance(action_code, str) or action_code not in {
+            "OPTIMIZE_MEMORY",
+            "OPTIMIZE_STARTUP",
+            "OPTIMIZE_DISK",
+        }:
+            return {
+                "success": False,
+                "message": (
+                    "This action is not available through the legacy executor. "
+                    "System changes require a detailed proposal and explicit approval."
+                ),
+            }
         try:
             result = self.optimizer.execute(action_code)
             if not isinstance(result, dict) or not isinstance(result.get("success"), bool):
@@ -274,6 +295,24 @@ class AIEngine:
             if logger is not None:
                 logger.exception("Could not record optimization experience")
         return result
+
+    def get_power_plans(self):
+        return self.windows_actions.get_power_plans()
+
+    def get_active_power_plan(self):
+        return self.windows_actions.get_active_power_plan()
+
+    def propose_power_plan_change(self, target_guid):
+        return self.windows_actions.propose_power_plan(target_guid)
+
+    def propose_power_plan_restore(self, action_id):
+        return self.windows_actions.propose_restore(action_id)
+
+    def execute_windows_action(self, action_id, approved):
+        return self.windows_actions.execute(action_id, approved)
+
+    def get_latest_reversible_power_plan_action(self):
+        return self.windows_actions.get_latest_reversible_action()
 
     # --------------------------------------------------
     # AUTO FIX

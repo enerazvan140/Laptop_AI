@@ -1,3 +1,5 @@
+import json
+
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -5,7 +7,9 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QPushButton,
     QMessageBox,
-    QFrame
+    QFrame,
+    QComboBox,
+    QGroupBox,
 )
 
 from PySide6.QtCore import Signal, Slot
@@ -84,6 +88,182 @@ class AssistantPage(QWidget):
         self.issues_layout = QVBoxLayout(self.container)
 
         main_layout.addWidget(self.container)
+
+        power_group = QGroupBox("Windows power plan")
+        power_layout = QVBoxLayout(power_group)
+        power_layout.addWidget(QLabel(
+            "A change is applied only after you review and approve its details."
+        ))
+        self.power_plan_combo = QComboBox()
+        power_layout.addWidget(self.power_plan_combo)
+        self.power_plan_apply_button = QPushButton("Propose power plan change")
+        self.power_plan_apply_button.clicked.connect(
+            self.propose_selected_power_plan
+        )
+        power_layout.addWidget(self.power_plan_apply_button)
+        self.power_plan_restore_button = QPushButton(
+            "Restore previous verified plan"
+        )
+        self.power_plan_restore_button.clicked.connect(
+            self.propose_power_plan_restore
+        )
+        power_layout.addWidget(self.power_plan_restore_button)
+        self.power_plan_status = QLabel()
+        self.power_plan_status.setWordWrap(True)
+        power_layout.addWidget(self.power_plan_status)
+        self.power_plan_result = QTextEdit()
+        self.power_plan_result.setReadOnly(True)
+        self.power_plan_result.setMaximumHeight(220)
+        power_layout.addWidget(self.power_plan_result)
+        main_layout.addWidget(power_group)
+        self.refresh_power_plans()
+
+    def refresh_power_plans(self):
+        if not hasattr(self.ai, "get_power_plans"):
+            self.power_plan_combo.setEnabled(False)
+            self.power_plan_apply_button.setEnabled(False)
+            self.power_plan_restore_button.setEnabled(False)
+            self.power_plan_status.setText(
+                "Windows action proposals are unavailable in this session."
+            )
+            return False
+
+        try:
+            plans = self.ai.get_power_plans()
+            active = self.ai.get_active_power_plan()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.power_plan_combo.setEnabled(False)
+            self.power_plan_apply_button.setEnabled(False)
+            self.power_plan_status.setText(
+                f"Could not read Windows power plans: {error}"
+            )
+            self.power_plan_restore_button.setEnabled(False)
+            return False
+
+        self.power_plan_combo.blockSignals(True)
+        self.power_plan_combo.clear()
+        for plan in plans:
+            self.power_plan_combo.addItem(
+                f"{plan['name']} ({plan['guid']})",
+                plan["guid"],
+            )
+        current_index = self.power_plan_combo.findData(active["guid"])
+        if current_index >= 0:
+            self.power_plan_combo.setCurrentIndex(current_index)
+        self.power_plan_combo.blockSignals(False)
+        self.power_plan_combo.setEnabled(bool(plans))
+        self.power_plan_apply_button.setEnabled(bool(plans))
+        self.power_plan_status.setText(
+            f"Current active plan: {active['name']} ({active['guid']})"
+        )
+        self._refresh_restore_button()
+        return True
+
+    def _refresh_restore_button(self):
+        if not hasattr(self.ai, "get_latest_reversible_power_plan_action"):
+            self.power_plan_restore_button.setEnabled(False)
+            return
+        try:
+            action = self.ai.get_latest_reversible_power_plan_action()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.power_plan_restore_button.setEnabled(False)
+            self.power_plan_status.setText(
+                f"Could not check whether restoration is available: {error}"
+            )
+            return
+        self.power_plan_restore_button.setEnabled(action is not None)
+
+    def propose_selected_power_plan(self):
+        target_guid = self.power_plan_combo.currentData()
+        if target_guid is None:
+            return
+        try:
+            proposal = self.ai.propose_power_plan_change(target_guid)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.power_plan_result.setPlainText(
+                f"Could not create action proposal: {error}"
+            )
+            return
+        self._confirm_windows_action(proposal)
+
+    def propose_power_plan_restore(self):
+        try:
+            action = self.ai.get_latest_reversible_power_plan_action()
+            if action is None:
+                self.power_plan_result.setPlainText(
+                    "No verified power plan change is currently available to restore."
+                )
+                return
+            proposal = self.ai.propose_power_plan_restore(action["action_id"])
+        except (OSError, RuntimeError, ValueError) as error:
+            self.power_plan_result.setPlainText(
+                f"Could not create restoration proposal: {error}"
+            )
+            return
+        self._confirm_windows_action(proposal)
+
+    def _confirm_windows_action(self, proposal):
+        current = proposal["current_value"]
+        desired = proposal["desired_value"]
+        permissions = proposal["permissions"]
+        administrator = (
+            "Administrator privileges required"
+            if permissions.get("administrator_required")
+            else "Standard-user operation; Windows policy may still deny it"
+        )
+        evidence = json.dumps(
+            proposal.get("evidence", {}),
+            ensure_ascii=False,
+            indent=2,
+        )
+        baseline = json.dumps(
+            proposal.get("baseline", {}),
+            ensure_ascii=False,
+            indent=2,
+        )
+        prompt = (
+            f"Problem: {proposal['problem']}\n"
+            f"Evidence:\n{evidence}\n\n"
+            f"Reason for this action: {proposal['reason']}\n"
+            f"Probable cause: {proposal['probable_cause']}\n\n"
+            f"Current value: {current['name']} ({current['guid']})\n"
+            f"Proposed value: {desired['name']} ({desired['guid']})\n\n"
+            f"Expected benefit: {proposal['expected_benefits']}\n"
+            f"Risks and side effects: {proposal['risks']}\n"
+            f"Permissions: {administrator}\n"
+            f"Execution: {proposal['method']}\n"
+            f"Verification: {proposal['verification_method']}\n"
+            f"Restoration: {proposal['restoration_method']}\n"
+            f"Baseline sample: {baseline}\n\n"
+            "Do you explicitly approve this exact change?"
+        )
+        answer = QMessageBox.question(
+            self,
+            "Review Windows action",
+            prompt,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        approved = answer == QMessageBox.StandardButton.Yes
+        try:
+            result = self.ai.execute_windows_action(
+                proposal["action_id"],
+                approved,
+            )
+            self.power_plan_result.setPlainText(
+                json.dumps(result, ensure_ascii=False, indent=2, default=str)
+            )
+            refreshed = self.refresh_power_plans()
+            status = (
+                f"Action status: {result['status']} — {result['message']}"
+            )
+            if not refreshed:
+                status += f"\n{self.power_plan_status.text()}"
+            self.power_plan_status.setText(status)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.power_plan_result.setPlainText(
+                f"Action could not be completed: {error}"
+            )
 
     def refresh_analysis(self):
         self.monitoring_service.refresh()

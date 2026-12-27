@@ -1,9 +1,5 @@
 import os
-import sys
-import shutil
-import tempfile
 from pathlib import Path
-import subprocess
 import psutil
 
 
@@ -75,100 +71,22 @@ class OptimizationEngine:
             }
 
     def clear_temp(self):
-        """
-        Ștergere fișiere temporare.
-        """
-
-        deleted_files = 0
-        failed_files = 0
-
-        try:
-            temp_dir = Path(tempfile.gettempdir())
-
-            for item in temp_dir.iterdir():
-                try:
-                    if item.is_file():
-                        item.unlink()
-                        deleted_files += 1
-                except OSError:
-                    failed_files += 1
-
-            message = f"Deleted {deleted_files} temporary files."
-            if failed_files:
-                message += f" Could not delete {failed_files} files."
-
-            return {
-                "success": failed_files == 0,
-                "message": message,
-            }
-
-        except OSError as error:
-            return {
-                "success": False,
-                "message": str(error)
-            }
+        return {
+            "success": False,
+            "message": (
+                "Temporary-file cleanup is disabled until it has a "
+                "file-specific proposal and explicit approval flow."
+            ),
+        }
 
     def flush_dns(self):
-        try:
-            if os.name == "nt":
-                command = ["ipconfig", "/flushdns"]
-            elif sys.platform == "darwin":
-                command = ["dscacheutil", "-flushcache"]
-            else:
-                command = None
-
-                for candidate in (
-                    ["resolvectl", "flush-caches"],
-                    ["systemd-resolve", "--flush-caches"],
-                    ["nscd", "-i", "hosts"],
-                ):
-                    if shutil.which(candidate[0]):
-                        command = candidate
-                        break
-
-            if command is None:
-                return {
-                    "success": False,
-                    "message": "No supported DNS cache service was found.",
-                }
-
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-
-            if result.returncode != 0:
-                message = result.stdout or result.stderr
-                if "elevation" in message.lower() or "administrator" in message.lower():
-                    return {
-                        "success": False,
-                        "message": "DNS cache was not flushed; administrator elevation is required.",
-                    }
-
-            return {
-                "success": result.returncode == 0,
-                "message": (
-                    result.stdout or result.stderr
-                    or (
-                        "DNS cache was flushed."
-                        if result.returncode == 0
-                        else "DNS cache flush failed."
-                    )
-                ),
-            }
-
-        except subprocess.TimeoutExpired:
-            return {
-                "success": False,
-                "message": "DNS cache flush timed out.",
-            }
-        except Exception as error:
-            return {
-                "success": False,
-                "message": str(error)
-            }
+        return {
+            "success": False,
+            "message": (
+                "DNS changes are disabled until they have a detailed "
+                "proposal and explicit approval flow."
+            ),
+        }
 
     def optimize_startup(self):
         """
@@ -233,8 +151,6 @@ class OptimizationEngine:
 
         action_map = {
             "OPTIMIZE_MEMORY": self.optimize_memory,
-            "CLEAR_TEMP": self.clear_temp,
-            "FLUSH_DNS": self.flush_dns,
             "OPTIMIZE_STARTUP": self.optimize_startup,
             "OPTIMIZE_DISK": self.optimize_disk
         }
@@ -242,6 +158,14 @@ class OptimizationEngine:
         method = action_map.get(action)
 
         if not method:
+            if action in {"CLEAR_TEMP", "FLUSH_DNS"}:
+                return {
+                    "success": False,
+                    "message": (
+                        f"{action} is disabled until it has a detailed "
+                        "proposal and explicit approval flow."
+                    ),
+                }
             return {
                 "success": False,
                 "message": f"Unknown action: {action}"

@@ -6,7 +6,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEventLoop, QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core.models.issue import Issue
 from core.models.snapshot import Snapshot
@@ -89,6 +89,60 @@ def test_dashboard_refreshes_metrics_recommendations_and_processes(qt_app):
     assert page.last_action_label.text() == "Last Action: Ran OPTIMIZE_MEMORY"
     page.close()
     assert not page.monitoring_service.is_running
+
+
+def test_action_result_is_complete_statusful_and_preserved_across_refresh(qt_app, monkeypatch):
+    ai = make_ai()
+    calls = []
+
+    def execute_action(action):
+        calls.append(action)
+        if action == "FLUSH_DNS":
+            return {
+                "success": False,
+                "message": "DNS flush was denied",
+                "details": {"exit_code": 5, "output": ["denied"]},
+            }
+        return {
+            "success": True,
+            "message": f"Ran {action}",
+            "details": {"action": action},
+        }
+
+    ai.execute_action = execute_action
+    monkeypatch.setattr(
+        "ui.dashboard.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+
+    page = DashboardPage(ai)
+    page.timer.stop()
+
+    page.run_action("OPTIMIZE_MEMORY")
+    assert "Status: Success" in page.action_result_box.toPlainText()
+    assert '"details"' in page.action_result_box.toPlainText()
+
+    memory_result = page.action_result_box.toPlainText()
+    page.on_dashboard_data({
+        "snapshot": Snapshot(),
+        "issues": [],
+        "recommendations": [],
+        "health": 100,
+        "status": "Excellent",
+    })
+    assert page.action_result_box.toPlainText() == memory_result
+
+    page.run_action("CLEAR_TEMP")
+    assert "Status: Success" in page.action_result_box.toPlainText()
+
+    page.run_action("FLUSH_DNS")
+    dns_result = page.action_result_box.toPlainText()
+    assert "Status: Failed" in dns_result
+    assert "DNS flush was denied" in dns_result
+    assert '"exit_code": 5' in dns_result
+    assert calls == ["OPTIMIZE_MEMORY", "CLEAR_TEMP", "FLUSH_DNS"]
+
+    page.close()
 
 
 def test_network_chart_uses_monitor_speed_values(qt_app, capsys):
@@ -206,6 +260,70 @@ def test_assistant_page_formats_report_and_creates_issue_card(qt_app):
 
     report = page.build_report(Snapshot(), [], [])
     assert "Detected issues: 0" in report
+    page.close()
+
+
+def test_assistant_requires_explicit_approval_for_power_plan_change(
+    qt_app, monkeypatch
+):
+    ai = make_ai()
+    calls = []
+    plan = {"guid": "11111111-1111-1111-1111-111111111111", "name": "Balanced"}
+    proposal = {
+        "action_id": "proposal-1",
+        "problem": "User requested a power plan change.",
+        "evidence": {"active_power_plan": plan},
+        "probable_cause": "User request",
+        "reason": "The user requested a power plan change.",
+        "current_value": plan,
+        "desired_value": {
+            "guid": "22222222-2222-2222-2222-222222222222",
+            "name": "Power saver",
+        },
+        "permissions": {"administrator_required": False},
+        "method": "fixed powercfg call",
+        "verification_method": "read active scheme twice",
+        "restoration_method": "reactivate saved value",
+        "expected_benefits": "Power policy changes.",
+        "risks": "Battery and performance behavior may change.",
+        "baseline": {"available": False},
+    }
+    ai.get_power_plans = lambda: [plan, proposal["desired_value"]]
+    ai.get_active_power_plan = lambda: plan
+    ai.get_latest_reversible_power_plan_action = lambda: None
+    ai.propose_power_plan_change = lambda guid: (
+        calls.append(("propose", guid)) or proposal
+    )
+    ai.execute_windows_action = lambda action_id, approved: (
+        calls.append(("execute", action_id, approved))
+        or {
+            "status": "refused" if not approved else "verified",
+            "message": "Recorded",
+        }
+    )
+    answers = iter([
+        QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.Yes,
+    ])
+    monkeypatch.setattr(
+        "ui.assistant_page.QMessageBox.question",
+        lambda *args, **kwargs: next(answers),
+    )
+
+    page = AssistantPage(ai)
+    page.timer.stop()
+    page.power_plan_combo.setCurrentIndex(1)
+    page.propose_selected_power_plan()
+    page.power_plan_combo.setCurrentIndex(1)
+    page.propose_selected_power_plan()
+
+    assert calls == [
+        ("propose", proposal["desired_value"]["guid"]),
+        ("execute", "proposal-1", False),
+        ("propose", proposal["desired_value"]["guid"]),
+        ("execute", "proposal-1", True),
+    ]
+    assert "Action status: verified" in page.power_plan_status.text()
     page.close()
 
 

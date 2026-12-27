@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "laptop-ai"
+version = "0.1.0"
+description = "Desktop application for monitoring and optimizing Windows laptops"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6",
+    "psutil",
+    "watchdog",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+]
+
+[project.scripts]
+laptop-ai = "main:main"
+
+[tool.setuptools]
+py-modules = [
+    "app_ui",
+    "backup_laptop_ai",
+    "console_output",
+    "main",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "data*", "ui*", "utils*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"core.knowledge" = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
