@@ -1,6 +1,7 @@
 import os
 import subprocess
 
+from core.actions.windows_power import is_valid_power_plan_guid
 from core.capabilities.capability_result import (
     CapabilityResult,
     CapabilityStatus,
@@ -34,6 +35,14 @@ class CapabilityManager:
     def check_capability(self, capability_id):
         definition = self._get_registered_definition(capability_id)
         if capability_id == "power_plan.restore":
+            platform_result = self._check_platform(
+                definition,
+                capability_id=capability_id,
+            )
+            if platform_result is not None:
+                if platform_result.status.value == "unknown":
+                    return platform_result
+                return platform_result
             return CapabilityResult(
                 capability_id=capability_id,
                 name=definition.name,
@@ -68,7 +77,10 @@ class CapabilityManager:
                 evidence=(),
             )
 
-        platform_result = self._check_platform(definition)
+        platform_result = self._check_platform(
+            definition,
+            capability_id=capability_id,
+        )
         if platform_result is not None:
             return platform_result
         if self.adapter is None:
@@ -149,7 +161,8 @@ class CapabilityManager:
         if active_guid is None:
             return self._unknown_result(
                 definition,
-                "The active power plan could not be identified.",
+                "The active power plan could not be identified because "
+                "its data contains an invalid GUID.",
                 evidence={
                     "stage": "get_active_power_plan",
                     "error": "invalid_active_plan",
@@ -214,10 +227,15 @@ class CapabilityManager:
         )
 
     def check_all_capabilities(self):
-        return [
-            self.check_capability(metadata["type_id"])
-            for metadata in self.registry.list_actions()
-        ]
+        results = []
+        seen = set()
+        for metadata in self.registry.list_actions():
+            capability_id = metadata["type_id"]
+            if capability_id in seen:
+                continue
+            seen.add(capability_id)
+            results.append(self.check_capability(capability_id))
+        return results
 
     def _get_registered_definition(self, capability_id):
         if not isinstance(capability_id, str) or not capability_id:
@@ -247,14 +265,30 @@ class CapabilityManager:
             evidence=(),
         )
 
-    def _check_platform(self, definition):
+    def _check_platform(self, definition, capability_id=None):
+        capability_id = capability_id or definition.type_id
         try:
             is_windows = self.platform_provider()
         except (OSError, RuntimeError, TypeError, ValueError) as error:
-            return self._unknown_result(
-                definition,
-                f"Platform detection failed: {error}",
-                evidence={"stage": "platform", "error": type(error).__name__},
+            return CapabilityResult(
+                capability_id=capability_id,
+                name=definition.name,
+                implemented=True,
+                status=CapabilityStatus.UNKNOWN,
+                reason=f"Platform detection failed: {error}",
+                permissions=dict(definition.permissions),
+                limitations=(str(definition.limitations),),
+                verification_supported=True,
+                rollback_supported=(
+                    capability_id == "power_plan.restore"
+                    or bool(definition.restoration_method)
+                ),
+                evidence=(
+                    {
+                        "stage": "platform",
+                        "error": type(error).__name__,
+                    },
+                ),
             )
 
         if is_windows is True or (
@@ -267,7 +301,7 @@ class CapabilityManager:
             and is_windows.lower() in {"posix", "linux", "darwin", "non-windows"}
         ):
             return CapabilityResult(
-                capability_id="power_plan.change",
+                capability_id=capability_id,
                 name=definition.name,
                 implemented=True,
                 status=CapabilityStatus.UNAVAILABLE,
@@ -275,13 +309,31 @@ class CapabilityManager:
                 permissions=dict(definition.permissions),
                 limitations=(str(definition.limitations),),
                 verification_supported=True,
-                rollback_supported=False,
+                rollback_supported=(
+                    capability_id == "power_plan.restore"
+                    or bool(definition.restoration_method)
+                ),
                 evidence=({"stage": "platform", "platform": "non-windows"},),
             )
-        return self._unknown_result(
-            definition,
-            "Platform detection returned an invalid result.",
-            evidence={"stage": "platform", "error": "invalid_platform_result"},
+        return CapabilityResult(
+            capability_id=capability_id,
+            name=definition.name,
+            implemented=True,
+            status=CapabilityStatus.UNKNOWN,
+            reason="Platform detection returned an invalid result.",
+            permissions=dict(definition.permissions),
+            limitations=(str(definition.limitations),),
+            verification_supported=True,
+            rollback_supported=(
+                capability_id == "power_plan.restore"
+                or bool(definition.restoration_method)
+            ),
+            evidence=(
+                {
+                    "stage": "platform",
+                    "error": "invalid_platform_result",
+                },
+            ),
         )
 
     def _unknown_result(self, definition, reason, evidence=None):
@@ -327,6 +379,6 @@ class CapabilityManager:
             if hasattr(plan, "guid")
             else plan.get("guid") if isinstance(plan, dict) else None
         )
-        if not isinstance(guid, str) or not guid:
+        if not is_valid_power_plan_guid(guid):
             return None
         return guid.lower()

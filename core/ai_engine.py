@@ -5,6 +5,7 @@ from core.optimization.optimizer import OptimizationEngine
 from core.memory.history import History
 from core.memory.experience import Experience
 from core.actions.executor import WindowsActionExecutor
+from core.capabilities.capability_manager import CapabilityManager
 from core.investigation.investigation_engine import InvestigationEngine
 from core.logger import Logger
 from utils.helpers import safe_load_json
@@ -39,6 +40,10 @@ class AIEngine:
             experience=self.memory,
             snapshot_provider=self.get_snapshot,
             logger=self.logger,
+        )
+        self.capabilities = CapabilityManager(
+            registry=self.windows_actions.registry,
+            adapter=self.windows_actions.adapter,
         )
         self.investigation = InvestigationEngine(
             monitor=self.monitor,
@@ -335,6 +340,31 @@ class AIEngine:
 
     def get_latest_reversible_power_plan_action(self):
         return self.windows_actions.get_latest_reversible_action()
+
+    def get_capabilities(self):
+        if not hasattr(self, "capabilities"):
+            return []
+        return [
+            result.to_dict()
+            for result in self.capabilities.list_capabilities()
+        ]
+
+    def check_capability(self, capability_id):
+        if not hasattr(self, "capabilities"):
+            raise ValueError(
+                f"Unknown capability: {capability_id}"
+            )
+        return self.capabilities.check_capability(
+            capability_id
+        ).to_dict()
+
+    def check_all_capabilities(self):
+        if not hasattr(self, "capabilities"):
+            return []
+        return [
+            result.to_dict()
+            for result in self.capabilities.check_all_capabilities()
+        ]
 
     # --------------------------------------------------
     # AUTO FIX

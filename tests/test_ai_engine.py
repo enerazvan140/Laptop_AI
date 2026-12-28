@@ -5,6 +5,10 @@ from typing import Any, cast
 import pytest
 
 from core.ai_engine import AIEngine
+from core.capabilities import (
+    CapabilityResult,
+    CapabilityStatus,
+)
 from core.models.issue import Issue
 
 
@@ -81,6 +85,212 @@ def test_ai_engine_exposes_investigation_results_without_windows_actions():
 
     assert engine.get_investigations() == []
     assert engine.investigate_issue(Issue("HIGH_CPU", "CPU", "high")) is None
+
+
+def test_ai_engine_creates_one_capability_manager_from_existing_dependencies(
+    monkeypatch,
+):
+    manager_calls = []
+    registry = object()
+    adapter = object()
+    windows_actions = SimpleNamespace(
+        registry=registry,
+        adapter=adapter,
+    )
+
+    class FakeManager:
+        def __init__(self, registry, adapter):
+            manager_calls.append((registry, adapter))
+
+    monkeypatch.setattr("core.ai_engine.Logger", lambda: SimpleNamespace(
+        info=lambda message: None,
+        exception=lambda message: None,
+    ))
+    monkeypatch.setattr("core.ai_engine.SystemMonitor", lambda: SimpleNamespace(
+        close=lambda: None,
+    ))
+    monkeypatch.setattr(
+        "core.ai_engine.DiagnosticEngine",
+        lambda: SimpleNamespace(analyze=lambda snapshot: []),
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.KnowledgeBase",
+        lambda logger=None: SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.OptimizationEngine",
+        lambda: SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.History",
+        lambda logger=None: SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.Experience",
+        lambda logger=None: SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.WindowsActionExecutor",
+        lambda **kwargs: windows_actions,
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.InvestigationEngine",
+        lambda **kwargs: SimpleNamespace(stop=lambda: None),
+    )
+    monkeypatch.setattr(
+        "core.ai_engine.CapabilityManager",
+        FakeManager,
+    )
+    monkeypatch.setattr(AIEngine, "_load_settings", lambda self: None)
+
+    engine = AIEngine()
+
+    assert manager_calls == [(registry, adapter)]
+    assert isinstance(engine.capabilities, FakeManager)
+
+
+def test_ai_engine_get_capabilities_is_metadata_only_and_json_serializable():
+    engine = make_engine()
+    calls = []
+    result = CapabilityResult(
+        capability_id="power_plan.change",
+        name="Change power plan",
+        implemented=True,
+        status=CapabilityStatus.UNKNOWN,
+        reason="Metadata only.",
+        permissions={"administrator_required": False},
+        limitations=("Read-only metadata",),
+        evidence=(),
+    )
+    engine.capabilities = SimpleNamespace(
+        list_capabilities=lambda: (
+            calls.append("list")
+            or [result]
+        ),
+    )
+
+    capabilities = engine.get_capabilities()
+
+    assert calls == ["list"]
+    assert len(capabilities) == 1
+    assert capabilities[0]["status"] == "unknown"
+    assert json.loads(json.dumps(capabilities[0]))["capability_id"] == (
+        "power_plan.change"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (CapabilityStatus.AVAILABLE, "available"),
+        (CapabilityStatus.UNAVAILABLE, "unavailable"),
+        (CapabilityStatus.UNKNOWN, "unknown"),
+    ],
+)
+def test_ai_engine_check_capability_preserves_status(status, expected):
+    engine = make_engine()
+    mutator_calls = []
+
+    class FakeCapabilityManager:
+        def check_capability(self, capability_id):
+            assert capability_id == "power_plan.change"
+            return CapabilityResult(
+                capability_id=capability_id,
+                name="Change power plan",
+                implemented=True,
+                status=status,
+                reason="Read-only check.",
+                permissions={"administrator_required": False},
+                limitations=("No mutations",),
+                evidence=(),
+            )
+
+    engine.capabilities = FakeCapabilityManager()
+    engine.execute_windows_action = lambda *args: mutator_calls.append(
+        "execute_windows_action"
+    )
+    engine.propose_power_plan_change = lambda *args: mutator_calls.append(
+        "propose_power_plan_change"
+    )
+
+    result = engine.check_capability("power_plan.change")
+
+    assert result["status"] == expected
+    assert mutator_calls == []
+
+
+def test_ai_engine_check_capability_rejects_unknown_identifier():
+    engine = make_engine()
+
+    class FakeCapabilityManager:
+        def check_capability(self, capability_id):
+            raise ValueError(f"Unknown capability: {capability_id}")
+
+    engine.capabilities = FakeCapabilityManager()
+
+    with pytest.raises(ValueError, match="Unknown capability"):
+        engine.check_capability("process.kill")
+
+
+def test_ai_engine_check_all_capabilities_is_unique_serializable_and_read_only():
+    engine = make_engine()
+    mutator_calls = []
+    results = [
+        CapabilityResult(
+            capability_id="power_plan.change",
+            name="Change power plan",
+            implemented=True,
+            status=CapabilityStatus.AVAILABLE,
+            reason="Alternative plan available.",
+            evidence=({"stage": "power_plan_check"},),
+        ),
+        CapabilityResult(
+            capability_id="power_plan.restore",
+            name="Restore power plan",
+            implemented=True,
+            status=CapabilityStatus.UNKNOWN,
+            reason="No previous action.",
+            evidence=(),
+        ),
+    ]
+    engine.capabilities = SimpleNamespace(
+        check_all_capabilities=lambda: results,
+    )
+    engine.execute_windows_action = lambda *args: mutator_calls.append(
+        "execute_windows_action"
+    )
+    engine.execute_action = lambda *args: mutator_calls.append("execute_action")
+    engine.fix_issue = lambda *args: mutator_calls.append("fix_issue")
+
+    checked = engine.check_all_capabilities()
+
+    assert [
+        item["capability_id"]
+        for item in checked
+    ] == [
+        "power_plan.change",
+        "power_plan.restore",
+    ]
+    assert len(checked) == len(set(
+        item["capability_id"] for item in checked
+    ))
+    assert all(
+        set((
+            "capability_id",
+            "name",
+            "implemented",
+            "status",
+            "reason",
+            "permissions",
+            "limitations",
+            "verification_supported",
+            "rollback_supported",
+            "evidence",
+        )) <= set(item)
+        for item in checked
+    )
+    assert json.dumps(checked)
+    assert mutator_calls == []
 
 
 def test_ai_engine_scores_health_and_maps_score_to_status():

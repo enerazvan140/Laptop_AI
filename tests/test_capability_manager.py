@@ -230,3 +230,162 @@ def test_result_mutation_via_to_dict_does_not_change_internal_result():
     assert result.permissions["scope"] == "power"
     assert result.limitations == ("Read-only",)
     assert result.evidence[0]["value"] == "original"
+
+
+def test_permissions_and_evidence_are_deeply_immutable():
+    result = CapabilityResult(
+        capability_id="power_plan.change",
+        name="Change power plan",
+        implemented=True,
+        status=CapabilityStatus.AVAILABLE,
+        reason="Test",
+        permissions={
+            "scope": "power",
+            "nested": {"flags": ["read"]},
+        },
+        limitations=("Read-only",),
+        evidence=(
+            {
+                "stage": "test",
+                "nested": {"values": ["one", {"label": "original"}]},
+            },
+        ),
+    )
+
+    with pytest.raises(TypeError):
+        result.permissions["scope"] = "changed"
+    with pytest.raises(TypeError):
+        result.permissions["nested"]["flags"] = ("changed",)
+    with pytest.raises(TypeError):
+        result.evidence[0]["stage"] = "changed"
+    with pytest.raises(TypeError):
+        result.evidence[0]["nested"]["values"] = ("changed",)
+    assert result.permissions["nested"]["flags"] == ("read",)
+    assert result.evidence[0]["nested"]["values"][1]["label"] == "original"
+
+
+def test_valid_guid_uppercase_is_normalized_lowercase():
+    uppercase = PLAN_A.guid.upper()
+    adapter = FakeAdapter(
+        plans=[PowerPlan(uppercase, "Balanced"), PLAN_B],
+        active=PLAN_A,
+    )
+    manager, adapter = make_manager(adapter)
+
+    result = manager.check_capability("power_plan.change")
+
+    assert result.status == CapabilityStatus.AVAILABLE
+    assert adapter.set_calls == []
+
+
+@pytest.mark.parametrize(
+    "invalid_guid",
+    [
+        "not-a-guid",
+        "",
+        None,
+        123,
+        "{11111111-1111-1111-1111-111111111111}",
+    ],
+)
+def test_invalid_plan_guid_returns_unknown(invalid_guid):
+    invalid_plan = (
+        invalid_guid
+        if isinstance(invalid_guid, dict)
+        else PowerPlan(invalid_guid, "Invalid")
+    )
+    adapter = FakeAdapter(
+        plans=[invalid_plan, PLAN_B],
+        active=PLAN_A,
+    )
+    manager, adapter = make_manager(adapter)
+
+    result = manager.check_capability("power_plan.change")
+
+    assert result.status == CapabilityStatus.UNKNOWN
+    assert "invalid" in result.reason.lower()
+    assert adapter.set_calls == []
+
+
+def test_invalid_active_plan_guid_returns_unknown():
+    adapter = FakeAdapter(
+        plans=[PLAN_A, PLAN_B],
+        active=PowerPlan("invalid-guid", "Invalid"),
+    )
+    manager, adapter = make_manager(adapter)
+
+    result = manager.check_capability("power_plan.change")
+
+    assert result.status == CapabilityStatus.UNKNOWN
+    assert "invalid" in result.reason.lower()
+    assert adapter.set_calls == []
+
+
+def test_restore_platform_windows_linux_error_and_invalid_result():
+    windows_manager, adapter = make_manager(is_windows=True)
+    windows_result = windows_manager.check_capability("power_plan.restore")
+    assert windows_result.status == CapabilityStatus.UNKNOWN
+    assert windows_result.capability_id == "power_plan.restore"
+
+    linux_manager, adapter = make_manager(
+        FakeAdapter(),
+        is_windows=False,
+    )
+    linux_result = linux_manager.check_capability("power_plan.restore")
+    assert linux_result.status == CapabilityStatus.UNAVAILABLE
+    assert linux_result.capability_id == "power_plan.restore"
+    assert adapter.set_calls == []
+
+    def failing_platform():
+        raise OSError("platform detector failed")
+
+    failing_manager = CapabilityManager(
+        registry=linux_manager.registry,
+        adapter=FakeAdapter(),
+        platform_provider=failing_platform,
+    )
+    failing_result = failing_manager.check_capability("power_plan.restore")
+    assert failing_result.status == CapabilityStatus.UNKNOWN
+    assert "Platform detection failed" in failing_result.reason
+
+    invalid_manager = CapabilityManager(
+        registry=linux_manager.registry,
+        adapter=FakeAdapter(),
+        platform_provider=lambda: "maybe",
+    )
+    invalid_result = invalid_manager.check_capability("power_plan.restore")
+    assert invalid_result.status == CapabilityStatus.UNKNOWN
+    assert "invalid result" in invalid_result.reason
+
+
+def test_check_all_returns_unique_valid_serializable_results():
+    manager, adapter = make_manager()
+    original_ids = [
+        item["type_id"]
+        for item in manager.registry.list_actions()
+    ]
+
+    results = manager.check_all_capabilities()
+
+    assert [result.capability_id for result in results] == original_ids
+    assert len(results) == len(set(result.capability_id for result in results))
+    assert all(result.status in CapabilityStatus for result in results)
+    assert adapter.set_calls == []
+    for result in results:
+        json.dumps(result.to_dict())
+
+
+def test_check_all_on_non_windows_reports_all_windows_actions_unavailable():
+    manager, adapter = make_manager(is_windows=False)
+
+    results = manager.check_all_capabilities()
+
+    assert {result.capability_id for result in results} == {
+        "power_plan.change",
+        "power_plan.restore",
+    }
+    assert all(
+        result.status == CapabilityStatus.UNAVAILABLE
+        for result in results
+    )
+    assert adapter.set_calls == []

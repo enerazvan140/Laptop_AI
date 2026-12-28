@@ -1,6 +1,48 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
+
+
+def _freeze(value):
+    if isinstance(value, MappingProxyType):
+        return MappingProxyType({
+            str(key): _freeze(item)
+            for key, item in value.items()
+        })
+    if isinstance(value, dict):
+        return MappingProxyType({
+            str(key): _freeze(item)
+            for key, item in value.items()
+        })
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return tuple(sorted(
+            (_freeze(item) for item in value),
+            key=repr,
+        ))
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return deepcopy(value)
+
+
+def _to_json_value(value):
+    if isinstance(value, MappingProxyType):
+        return {
+            key: _to_json_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, dict):
+        return {
+            key: _to_json_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_to_json_value(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return [_to_json_value(item) for item in value]
+    return deepcopy(value)
 
 
 class CapabilityStatus(str, Enum):
@@ -32,17 +74,22 @@ class CapabilityResult:
         object.__setattr__(
             self,
             "permissions",
-            deepcopy(self.permissions),
+            _freeze(deepcopy(self.permissions)),
+        )
+        limitation_values = (
+            (self.limitations,)
+            if isinstance(self.limitations, str)
+            else tuple(self.limitations)
         )
         object.__setattr__(
             self,
             "limitations",
-            tuple(deepcopy(tuple(self.limitations))),
+            tuple(_freeze(item) for item in limitation_values),
         )
         object.__setattr__(
             self,
             "evidence",
-            tuple(deepcopy(dict(item)) for item in self.evidence),
+            tuple(_freeze(dict(item)) for item in self.evidence),
         )
 
     def to_dict(self):
@@ -52,9 +99,9 @@ class CapabilityResult:
             "implemented": self.implemented,
             "status": self.status.value,
             "reason": self.reason,
-            "permissions": deepcopy(self.permissions),
-            "limitations": list(deepcopy(self.limitations)),
+            "permissions": _to_json_value(self.permissions),
+            "limitations": _to_json_value(self.limitations),
             "verification_supported": self.verification_supported,
             "rollback_supported": self.rollback_supported,
-            "evidence": deepcopy(list(self.evidence)),
+            "evidence": _to_json_value(self.evidence),
         }
