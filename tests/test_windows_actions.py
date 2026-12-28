@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -123,6 +124,8 @@ def test_approved_change_is_verified_and_reports_unproven_improvement():
     assert history.records[-1]["action"] == "WINDOW_ACTION_VERIFIED"
     assert experience.records[-1]["event_type"] == "execution"
     assert experience.records[-1]["success"] is True
+    with pytest.raises(ValueError, match="already been used"):
+        executor.execute(proposal["action_id"], approved=True)
 
 
 def test_stale_proposal_never_applies_a_change():
@@ -138,10 +141,113 @@ def test_stale_proposal_never_applies_a_change():
     assert history.records[-1]["action"] == "WINDOW_ACTION_FAILED"
 
 
+def test_successful_command_with_wrong_readback_is_not_verified():
+    executor, adapter, history, _ = make_executor()
+    adapter.set_active_power_plan = lambda guid: adapter.set_calls.append(guid)
+    proposal = executor.propose_power_plan(PLAN_B.guid)
+
+    result = executor.execute(proposal["action_id"], approved=True)
+
+    assert result["command_executed"] is True
+    assert result["execution_status"] == "executed"
+    assert result["applied"] is False
+    assert result["verification_status"] == "verification_failed"
+    assert result["verified"] is False
+    assert history.records[-1]["action"] == "WINDOW_ACTION_FAILED"
+
+
+def test_windows_rejection_is_separate_from_readback_result():
+    executor, adapter, _, _ = make_executor()
+
+    def reject_change(guid):
+        adapter.set_calls.append(guid)
+        raise OSError("Windows policy denied the change.")
+
+    adapter.set_active_power_plan = reject_change
+    proposal = executor.propose_power_plan(PLAN_B.guid)
+
+    result = executor.execute(proposal["action_id"], approved=True)
+
+    assert result["command_executed"] is False
+    assert result["execution_status"] == "execution_failed"
+    assert result["verification_status"] == "verification_failed"
+    assert result["change_applied"] is False
+    assert "Windows policy denied the change." in result["errors"]
+    assert adapter.active == PLAN_A
+
+
+def test_post_execution_read_error_is_unavailable_not_execution_failure():
+    executor, adapter, _, _ = make_executor()
+    original_read = adapter.get_active_power_plan
+    reads = 0
+
+    def read_active():
+        nonlocal reads
+        reads += 1
+        if reads >= 3:
+            raise OSError("active scheme read failed")
+        return original_read()
+
+    adapter.get_active_power_plan = read_active
+    proposal = executor.propose_power_plan(PLAN_B.guid)
+
+    result = executor.execute(proposal["action_id"], approved=True)
+
+    assert result["command_executed"] is True
+    assert result["execution_status"] == "executed"
+    assert result["verification_status"] == "verification_unavailable"
+    assert result["verified"] is False
+    assert result["change_applied"] is None
+    assert result["errors"] == ["active scheme read failed"]
+    assert adapter.active == PLAN_B
+
+
+def test_change_overwritten_before_delayed_recheck_fails_persistence_check():
+    executor, adapter, _, _ = make_executor()
+    original_read = adapter.get_active_power_plan
+    reads = 0
+
+    def read_active():
+        nonlocal reads
+        reads += 1
+        if reads == 4:
+            adapter.active = PLAN_A
+        return original_read()
+
+    adapter.get_active_power_plan = read_active
+    proposal = executor.propose_power_plan(PLAN_B.guid)
+
+    result = executor.execute(proposal["action_id"], approved=True)
+
+    assert result["applied"] is True
+    assert result["verification_status"] == "verification_failed"
+    assert result["persistence_verified"] is False
+    assert result["verification_evidence"]["immediate_read"] == PLAN_B.to_dict()
+    assert result["verification_evidence"]["delayed_read"] == PLAN_A.to_dict()
+
+
+def test_unregistered_action_cannot_execute_and_approval_is_consumed():
+    executor, adapter, _, _ = make_executor()
+    proposal = executor.propose_power_plan(PLAN_B.guid)
+    pending = executor._pending[proposal["action_id"]]
+    executor._pending[proposal["action_id"]] = replace(
+        pending,
+        action_type="process.kill",
+    )
+
+    result = executor.execute(proposal["action_id"], approved=True)
+
+    assert result["status"] == "failed"
+    assert result["execution_status"] == "not_executed"
+    assert adapter.set_calls == []
+    with pytest.raises(ValueError, match="already been used"):
+        executor.execute(proposal["action_id"], approved=True)
+
+
 def test_invalid_target_and_mutated_display_data_cannot_change_approved_parameters():
     executor, adapter, history, _ = make_executor()
 
-    with pytest.raises(ValueError, match="not currently installed"):
+    with pytest.raises(ValueError, match="valid Windows power plan"):
         executor.propose_power_plan("not-a-guid")
 
     proposal = executor.propose_power_plan(PLAN_B.guid)

@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -12,15 +13,64 @@ from PySide6.QtWidgets import (
     QGroupBox,
 )
 
-from PySide6.QtCore import Signal, Slot
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from ui.scrollable_page import create_scrollable_page
 from ui.monitoring_service import MonitoringService
 from utils.helpers import format_battery_time, format_percentage, safe_text
 
 
+class _WindowsActionWorker(QObject):
+    completed = Signal(dict)
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, ai, action_id, approved):
+        super().__init__()
+        self.ai = ai
+        self.action_id = action_id
+        self.approved = approved
+
+    @Slot()
+    def run(self):
+        try:
+            result = self.ai.execute_windows_action(
+                self.action_id,
+                self.approved,
+            )
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            subprocess.SubprocessError,
+        ) as error:
+            self.failed.emit(str(error))
+            self.finished.emit()
+            return
+
+        update = {"result": result}
+        try:
+            update["plans"] = self.ai.get_power_plans()
+            update["active"] = self.ai.get_active_power_plan()
+            update["restore_available"] = (
+                self.ai.get_latest_reversible_power_plan_action() is not None
+            )
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            subprocess.SubprocessError,
+        ) as error:
+            update["refresh_error"] = str(error)
+        self.completed.emit(update)
+        self.finished.emit()
+
+
 class AssistantPage(QWidget):
     analysis_updated = Signal()
+    windows_action_finished = Signal()
 
     def __init__(self, ai, monitoring_service=None):
         super().__init__()
@@ -31,6 +81,8 @@ class AssistantPage(QWidget):
             monitoring_service or MonitoringService(ai, self)
         )
         self._close_pending = False
+        self._action_thread = None
+        self._action_worker = None
 
         self.setup_ui()
         self.timer = self.monitoring_service.timer
@@ -45,16 +97,37 @@ class AssistantPage(QWidget):
         self.monitoring_service.set_refresh_interval(interval)
 
     def closeEvent(self, event):
+        monitor_stopped = True
         if self._owns_monitoring_service:
-            if not self.monitoring_service.stop():
-                event.ignore()
-                if not self._close_pending:
-                    self._close_pending = True
+            monitor_stopped = self.monitoring_service.stop()
+        action_thread = self._action_thread
+        action_running = (
+            action_thread is not None and action_thread.isRunning()
+        )
+        if not monitor_stopped or action_running:
+            event.ignore()
+            if not self._close_pending:
+                self._close_pending = True
+                if not monitor_stopped:
                     self.monitoring_service.shutdown_complete.connect(
-                        self.close
+                        self._finish_deferred_close
                     )
-                return
+                if action_thread is not None and action_running:
+                    action_thread.finished.connect(
+                        self._finish_deferred_close
+                    )
+            return
         super().closeEvent(event)
+
+    @Slot()
+    def _finish_deferred_close(self):
+        if self._owns_monitoring_service and self.monitoring_service.is_running:
+            return
+        if self._action_thread is not None and self._action_thread.isRunning():
+            return
+        if self._close_pending:
+            self._close_pending = False
+            self.close()
 
     def setup_ui(self):
         (
@@ -88,6 +161,19 @@ class AssistantPage(QWidget):
         self.issues_layout = QVBoxLayout(self.container)
 
         main_layout.addWidget(self.container)
+
+        investigation_group = QGroupBox("Investigations")
+        investigation_layout = QVBoxLayout(investigation_group)
+        self.investigation_status = QLabel(
+            "No investigation results available."
+        )
+        self.investigation_status.setWordWrap(True)
+        investigation_layout.addWidget(self.investigation_status)
+        self.investigation_details = QTextEdit()
+        self.investigation_details.setReadOnly(True)
+        self.investigation_details.setMaximumHeight(180)
+        investigation_layout.addWidget(self.investigation_details)
+        main_layout.addWidget(investigation_group)
 
         power_group = QGroupBox("Windows power plan")
         power_layout = QVBoxLayout(power_group)
@@ -131,7 +217,12 @@ class AssistantPage(QWidget):
         try:
             plans = self.ai.get_power_plans()
             active = self.ai.get_active_power_plan()
-        except (OSError, RuntimeError, ValueError) as error:
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            subprocess.SubprocessError,
+        ) as error:
             self.power_plan_combo.setEnabled(False)
             self.power_plan_apply_button.setEnabled(False)
             self.power_plan_status.setText(
@@ -140,6 +231,10 @@ class AssistantPage(QWidget):
             self.power_plan_restore_button.setEnabled(False)
             return False
 
+        self._populate_power_plans(plans, active)
+        return True
+
+    def _populate_power_plans(self, plans, active, restore_available=None):
         self.power_plan_combo.blockSignals(True)
         self.power_plan_combo.clear()
         for plan in plans:
@@ -156,8 +251,10 @@ class AssistantPage(QWidget):
         self.power_plan_status.setText(
             f"Current active plan: {active['name']} ({active['guid']})"
         )
-        self._refresh_restore_button()
-        return True
+        if restore_available is None:
+            self._refresh_restore_button()
+        else:
+            self.power_plan_restore_button.setEnabled(restore_available)
 
     def _refresh_restore_button(self):
         if not hasattr(self.ai, "get_latest_reversible_power_plan_action"):
@@ -165,7 +262,12 @@ class AssistantPage(QWidget):
             return
         try:
             action = self.ai.get_latest_reversible_power_plan_action()
-        except (OSError, RuntimeError, ValueError) as error:
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            subprocess.SubprocessError,
+        ) as error:
             self.power_plan_restore_button.setEnabled(False)
             self.power_plan_status.setText(
                 f"Could not check whether restoration is available: {error}"
@@ -179,7 +281,12 @@ class AssistantPage(QWidget):
             return
         try:
             proposal = self.ai.propose_power_plan_change(target_guid)
-        except (OSError, RuntimeError, ValueError) as error:
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            subprocess.SubprocessError,
+        ) as error:
             self.power_plan_result.setPlainText(
                 f"Could not create action proposal: {error}"
             )
@@ -195,7 +302,12 @@ class AssistantPage(QWidget):
                 )
                 return
             proposal = self.ai.propose_power_plan_restore(action["action_id"])
-        except (OSError, RuntimeError, ValueError) as error:
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            subprocess.SubprocessError,
+        ) as error:
             self.power_plan_result.setPlainText(
                 f"Could not create restoration proposal: {error}"
             )
@@ -203,6 +315,11 @@ class AssistantPage(QWidget):
         self._confirm_windows_action(proposal)
 
     def _confirm_windows_action(self, proposal):
+        if self._action_thread is not None:
+            self.power_plan_result.setPlainText(
+                "A Windows action is already running."
+            )
+            return
         current = proposal["current_value"]
         desired = proposal["desired_value"]
         permissions = proposal["permissions"]
@@ -245,25 +362,59 @@ class AssistantPage(QWidget):
             QMessageBox.StandardButton.No,
         )
         approved = answer == QMessageBox.StandardButton.Yes
-        try:
-            result = self.ai.execute_windows_action(
-                proposal["action_id"],
-                approved,
+        self.power_plan_apply_button.setEnabled(False)
+        self.power_plan_restore_button.setEnabled(False)
+        self.power_plan_status.setText("Windows action is running and will be verified.")
+        self._action_thread = QThread(self)
+        self._action_worker = _WindowsActionWorker(
+            self.ai,
+            proposal["action_id"],
+            approved,
+        )
+        self._action_worker.moveToThread(self._action_thread)
+        self._action_thread.started.connect(self._action_worker.run)
+        self._action_worker.completed.connect(
+            self._on_windows_action_completed
+        )
+        self._action_worker.failed.connect(self._on_windows_action_failed)
+        self._action_worker.finished.connect(self._action_thread.quit)
+        self._action_worker.finished.connect(self._action_worker.deleteLater)
+        self._action_thread.finished.connect(self._action_thread.deleteLater)
+        self._action_thread.finished.connect(self._on_windows_action_thread_finished)
+        self._action_thread.start()
+
+    @Slot(dict)
+    def _on_windows_action_completed(self, update):
+        result = update["result"]
+        self.power_plan_result.setPlainText(
+            json.dumps(result, ensure_ascii=False, indent=2, default=str)
+        )
+        status = f"Action status: {result['status']} — {result['message']}"
+        if "plans" in update and "active" in update:
+            self._populate_power_plans(
+                update["plans"],
+                update["active"],
+                update.get("restore_available", False),
             )
-            self.power_plan_result.setPlainText(
-                json.dumps(result, ensure_ascii=False, indent=2, default=str)
-            )
-            refreshed = self.refresh_power_plans()
-            status = (
-                f"Action status: {result['status']} — {result['message']}"
-            )
-            if not refreshed:
-                status += f"\n{self.power_plan_status.text()}"
-            self.power_plan_status.setText(status)
-        except (OSError, RuntimeError, ValueError) as error:
-            self.power_plan_result.setPlainText(
-                f"Action could not be completed: {error}"
-            )
+        if update.get("refresh_error"):
+            status += f"\nCould not refresh power plan list: {update['refresh_error']}"
+        self.power_plan_status.setText(status)
+
+    @Slot(str)
+    def _on_windows_action_failed(self, message):
+        self.power_plan_result.setPlainText(
+            f"Action could not be completed: {message}"
+        )
+        self.power_plan_status.setText("Windows action failed before a result was returned.")
+
+    @Slot()
+    def _on_windows_action_thread_finished(self):
+        self._action_thread = None
+        self._action_worker = None
+        self.power_plan_apply_button.setEnabled(self.power_plan_combo.count() > 0)
+        self.windows_action_finished.emit()
+        if self._close_pending:
+            self._finish_deferred_close()
 
     def refresh_analysis(self):
         self.monitoring_service.refresh()
@@ -277,6 +428,7 @@ class AssistantPage(QWidget):
             report["snapshot"],
             report["issues"],
             report["recommendations"],
+            report.get("investigations", []),
         )
 
     @Slot(str)
@@ -286,13 +438,77 @@ class AssistantPage(QWidget):
             logger.error(f"Assistant refresh failed: {error}")
         self.report_box.setPlainText(f"Assistant error:\n\n{error}")
 
-    def show_analysis(self, snapshot, issues, recommendations):
+    def show_analysis(
+        self,
+        snapshot,
+        issues,
+        recommendations,
+        investigations=None,
+    ):
         self.clear_issue_widgets()
         self.report_box.setPlainText(
             self.build_report(snapshot, issues, recommendations)
         )
         self.build_issue_cards(issues, recommendations)
+        self.show_investigations(investigations)
         self.analysis_updated.emit()
+
+    def show_investigations(self, investigations=None):
+        if investigations is None:
+            getter = getattr(self.ai, "get_investigations", None)
+            investigations = getter() if callable(getter) else []
+        if not investigations:
+            self.investigation_status.setText(
+                "No investigation results available."
+            )
+            self.investigation_details.clear()
+            return
+
+        summary = []
+        details = []
+        for result in investigations:
+            if not isinstance(result, dict):
+                continue
+            issue_code = result.get("issue_code", "UNKNOWN")
+            confidence = result.get("confidence", "low")
+            status = result.get("status", "insufficient_data")
+            summary.append(
+                f"{issue_code}: {status} (confidence: {confidence})"
+            )
+            explanation = result.get("explanation", "")
+            if explanation:
+                details.append(f"{issue_code}: {explanation}")
+            probable = result.get("probable_cause")
+            if isinstance(probable, dict):
+                cause = probable.get("cause")
+                if cause:
+                    details.append(f"Probable cause: {cause}")
+            possible = result.get("possible_causes", [])
+            if possible:
+                names = [
+                    str(cause.get("cause", ""))
+                    for cause in possible
+                    if isinstance(cause, dict)
+                    and cause.get("cause")
+                ]
+                if names:
+                    details.append(
+                        "Possible causes: " + "; ".join(names)
+                    )
+            missing = result.get("missing_data", [])
+            if missing:
+                details.append(
+                    "Missing data: " + "; ".join(str(item) for item in missing)
+                )
+
+        self.investigation_status.setText(
+            " | ".join(summary)
+            if summary
+            else "No investigation results available."
+        )
+        self.investigation_details.setPlainText(
+            "\n\n".join(details)
+        )
 
     def build_report(
         self,

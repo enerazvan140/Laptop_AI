@@ -1,9 +1,15 @@
 import subprocess
-import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Protocol
 from uuid import uuid4
 
+from core.actions.action_result import (
+    VerificationStatus,
+    create_action_result,
+)
+from core.actions.registry import ActionRegistry, create_power_plan_registry
+from core.actions.rollback import RollbackManager
+from core.actions.verifier import ActionVerifier
 from core.actions.windows_power import PowerPlan, WindowsPowerPlanAdapter
 
 
@@ -49,13 +55,24 @@ class WindowsActionExecutor:
         snapshot_provider: Callable | None = None,
         adapter: PowerPlanAdapter | None = None,
         logger=None,
+        registry: ActionRegistry | None = None,
+        verifier: ActionVerifier | None = None,
     ):
         self.history = history
         self.experience = experience
         self.snapshot_provider = snapshot_provider
         self.adapter = adapter or WindowsPowerPlanAdapter()
         self.logger = logger
+        self.registry = registry or create_power_plan_registry(self.adapter)
+        self.verifier = verifier or ActionVerifier()
         self._pending: dict[str, ActionProposal] = {}
+        self.rollback_manager = RollbackManager(
+            adapter=self.adapter,
+            history=self.history,
+            registry=self.registry,
+            proposal_factory=self._make_proposal,
+            stage_proposal=self._stage_proposal,
+        )
 
     def get_power_plans(self):
         return [plan.to_dict() for plan in self.adapter.get_power_plans()]
@@ -70,8 +87,10 @@ class WindowsActionExecutor:
         problem: str = "A power plan change was requested by the user.",
         evidence: dict | None = None,
     ):
-        if not isinstance(target_guid, str):
-            raise ValueError("A valid installed power plan identifier is required.")
+        self.registry.validate_parameters(
+            "power_plan.change",
+            {"target_guid": target_guid},
+        )
         target_guid = target_guid.lower()
         plans = self.adapter.get_power_plans()
         target = next(
@@ -92,44 +111,16 @@ class WindowsActionExecutor:
             problem=problem,
             evidence=evidence or {},
         )
-        self._pending[proposal.action_id] = proposal
-        self._record_history("WINDOW_ACTION_PROPOSED", proposal.to_dict())
-        self._record_experience("proposed", proposal, proposal.to_dict())
+        self._stage_proposal(proposal)
         return proposal.to_dict()
 
     def propose_restore(self, action_id: str):
-        original = self._find_reversible_action(action_id)
-        if original is None:
-            raise ValueError(
-                "This action is not available for restoration or was already restored."
-            )
+        return self.rollback_manager.propose_restore(action_id)
 
-        current = self.adapter.get_active_power_plan()
-        expected_current = original["desired_value"]["guid"]
-        if current.guid != expected_current:
-            raise ValueError(
-                "Restoration was not proposed because the active power plan "
-                "changed after the original action."
-            )
-
-        plans = self.adapter.get_power_plans()
-        target_guid = original["current_value"]["guid"]
-        target = next((plan for plan in plans if plan.guid == target_guid), None)
-        if target is None:
-            raise ValueError("The original power plan is no longer installed.")
-
-        proposal = self._make_proposal(
-            current=current,
-            target=target,
-            reason=f"Restore the power plan changed by action {action_id}.",
-            problem="The user requested restoration of a verified power plan change.",
-            evidence={"original_action_id": action_id},
-            restore_of_action_id=action_id,
-        )
-        self._pending[proposal.action_id] = proposal
+    def _stage_proposal(self, proposal):
         self._record_history("WINDOW_ACTION_PROPOSED", proposal.to_dict())
         self._record_experience("proposed", proposal, proposal.to_dict())
-        return proposal.to_dict()
+        self._pending[proposal.action_id] = proposal
 
     def _make_proposal(
         self,
@@ -140,24 +131,18 @@ class WindowsActionExecutor:
         evidence,
         restore_of_action_id=None,
     ):
+        action_type = (
+            "power_plan.restore"
+            if restore_of_action_id is not None
+            else "power_plan.change"
+        )
+        definition = self.registry.get(action_type)
         baseline = self._capture_metrics()
         return ActionProposal(
             action_id=uuid4().hex,
-            action_type=(
-                "power_plan.restore"
-                if restore_of_action_id is not None
-                else "power_plan.change"
-            ),
-            name=(
-                "Restore previous Windows power plan"
-                if restore_of_action_id is not None
-                else "Change active Windows power plan"
-            ),
-            description=(
-                "Reactivate the saved original power plan."
-                if restore_of_action_id is not None
-                else "Activate one of the power plans currently installed in Windows."
-            ),
+            action_type=definition.type_id,
+            name=definition.name,
+            description=definition.description,
             problem=problem,
             evidence={
                 "active_power_plan": current.to_dict(),
@@ -172,27 +157,17 @@ class WindowsActionExecutor:
             current_value=current.to_dict(),
             desired_value=target.to_dict(),
             permissions={
-                "administrator_required": False,
-                "scope": "Windows active power scheme",
+                **definition.permissions,
                 "note": "Windows policy can still deny this operation.",
             },
-            method="Fixed powercfg /setactive call with a validated installed plan GUID.",
-            verification_method=(
-                "Read the active scheme immediately after applying, then read it "
-                "again after a short delay."
-            ),
-            restoration_method=(
-                "After a fresh approval, reactivate the saved original plan and "
-                "verify it with the same two reads."
-            ),
+            method=definition.method,
+            verification_method=definition.verification_method,
+            restoration_method=definition.restoration_method,
             expected_benefits=(
                 "The selected plan's Windows power/performance policy will be active; "
                 "the effect depends on the device, power source, and workload."
             ),
-            risks=(
-                "The selected plan may change responsiveness, power use, or sleep "
-                "behavior. No performance or battery-life improvement is guaranteed."
-            ),
+            risks=definition.risks,
             baseline=baseline,
             restore_of_action_id=restore_of_action_id,
         )
@@ -205,132 +180,201 @@ class WindowsActionExecutor:
             raise ValueError("The action proposal is unknown or has already been used.")
 
         if not approved:
-            record = self._result_record(
-                proposal,
+            result = create_action_result(
+                proposal=proposal,
                 status="refused",
                 message="The user declined the proposed Windows change.",
+                execution_status="not_executed",
             )
-            self._record_history("WINDOW_ACTION_REFUSED", record)
-            self._record_experience("refused", proposal, record)
-            return record
+            return self._record_result(
+                "WINDOW_ACTION_REFUSED",
+                proposal,
+                result,
+                experience_event="refused",
+            )
 
         self._record_history("WINDOW_ACTION_APPROVED", proposal.to_dict())
         self._record_experience("approved", proposal, proposal.to_dict())
 
         try:
-            current = self.adapter.get_active_power_plan()
-            if current.guid != proposal.current_value["guid"]:
-                record = self._result_record(
-                    proposal,
-                    status="stale",
-                    message=(
-                        "The active power plan changed after approval was requested; "
-                        "no setting was modified."
-                    ),
-                )
-                self._record_history("WINDOW_ACTION_FAILED", record)
-                self._record_experience("execution", proposal, record)
-                return record
-
-            self.adapter.set_active_power_plan(proposal.desired_value["guid"])
-            immediate = self.adapter.get_active_power_plan()
-            time.sleep(0.2)
-            persisted = self.adapter.get_active_power_plan()
-            verified = (
-                immediate.guid == proposal.desired_value["guid"]
-                and persisted.guid == proposal.desired_value["guid"]
-            )
-            after_metrics = self._capture_metrics()
-            comparison = self._compare_metrics(
-                proposal.baseline,
-                after_metrics,
-            )
-            record = self._result_record(
-                proposal,
-                status="verified" if verified else "verification_failed",
-                message=(
-                    "The active power plan was read back and verified."
-                    if verified
-                    else "Windows did not retain the requested active power plan."
-                ),
-                applied=immediate.guid == proposal.desired_value["guid"],
-                verified=verified,
-                verification_evidence={
-                    "immediate_read": immediate.to_dict(),
-                    "delayed_read": persisted.to_dict(),
-                    "reads_match_desired": verified,
-                },
-                after_metrics=after_metrics,
-                measurement=comparison,
+            definition = self.registry.get(proposal.action_type)
+            target_guid = proposal.desired_value.get("guid")
+            self.registry.validate_parameters(
+                proposal.action_type,
+                {"target_guid": target_guid},
             )
         except (
             OSError,
             RuntimeError,
             ValueError,
+            TypeError,
             subprocess.SubprocessError,
         ) as error:
-            record = self._result_record(
-                proposal,
+            result = create_action_result(
+                proposal=proposal,
                 status="failed",
-                message=f"Windows rejected or failed the operation: {error}",
+                message=f"The approved action could not be validated: {error}",
+                execution_status="not_executed",
+                errors=(str(error),),
+            )
+            return self._record_result("WINDOW_ACTION_FAILED", proposal, result)
+
+        try:
+            current = definition.read_state()
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            result = create_action_result(
+                proposal=proposal,
+                status="verification_unavailable",
+                message=f"The current Windows state could not be read: {error}",
+                execution_status="not_executed",
+                verification_status=VerificationStatus.VERIFICATION_UNAVAILABLE,
+                verification_evidence={
+                    "precondition_read_error": str(error),
+                },
+                errors=(str(error),),
+            )
+            return self._record_result("WINDOW_ACTION_FAILED", proposal, result)
+
+        expected_current = proposal.current_value.get("guid")
+        if current.get("guid") != expected_current:
+            result = create_action_result(
+                proposal=proposal,
+                status="stale",
+                message=(
+                    "The active power plan changed after approval was requested; "
+                    "no setting was modified."
+                ),
+                execution_status="not_executed",
+                observed_value=current,
+                verification_evidence={
+                    "precondition_read": current,
+                    "matches_approved_initial_value": False,
+                },
+            )
+            return self._record_result("WINDOW_ACTION_FAILED", proposal, result)
+
+        command_executed = False
+        execution_error = None
+        try:
+            definition.execute({"target_guid": target_guid})
+            command_executed = True
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            execution_error = str(error)
+
+        verification = self.verifier.verify(
+            action_id=proposal.action_id,
+            read_value=definition.read_state,
+            desired_value=proposal.desired_value,
+            compare=definition.verify_value,
+        )
+        if verification.status == VerificationStatus.PENDING_RECHECK:
+            verification = self.verifier.recheck(
+                previous=verification,
+                action_id=proposal.action_id,
+                read_value=definition.read_state,
+                delay_seconds=0.2,
+                compare=definition.verify_value,
             )
 
+        immediate = next(
+            (
+                item for item in verification.evidence
+                if item.get("stage") == "immediate"
+            ),
+            {},
+        )
+        delayed = next(
+            (
+                item for item in verification.evidence
+                if item.get("stage") == "delayed"
+            ),
+            {},
+        )
+        verified = verification.verified
+        status = verification.status.value
+        message = {
+            VerificationStatus.VERIFIED: (
+                "The requested Windows state was read back immediately and "
+                "persisted through the delayed check."
+            ),
+            VerificationStatus.VERIFICATION_FAILED: (
+                "The Windows state did not match the requested value."
+            ),
+            VerificationStatus.VERIFICATION_UNAVAILABLE: (
+                "The operation may have run, but Windows state could not be "
+                "verified."
+            ),
+        }.get(verification.status, "The Windows state remains unverified.")
+        if execution_error:
+            message += f" The command reported an error: {execution_error}"
+
+        after_metrics = self._capture_metrics()
+        measurement = self._compare_metrics(proposal.baseline, after_metrics)
+        errors = list(verification.errors)
+        if execution_error:
+            errors.insert(0, execution_error)
+        verification_evidence = {
+            "immediate_read": immediate.get("observed_value"),
+            "delayed_read": delayed.get("observed_value"),
+            "reads_match_desired": verified,
+            "evidence": list(verification.evidence),
+            "errors": list(verification.errors),
+        }
+        result = create_action_result(
+            proposal=proposal,
+            status=status,
+            message=message,
+            execution_status=(
+                "executed" if command_executed else "execution_failed"
+            ),
+            verification_status=verification.status,
+            command_executed=command_executed,
+            applied=immediate.get("matches_desired"),
+            persistence_verified=verified,
+            rollback_available=(
+                verified and proposal.action_type == "power_plan.change"
+            ),
+            observed_value=verification.observed_value,
+            verification_evidence=verification_evidence,
+            errors=errors,
+            after_metrics=after_metrics,
+            measurement=measurement,
+        )
         event = (
             "WINDOW_ACTION_VERIFIED"
-            if record["verified"]
+            if verified
             else "WINDOW_ACTION_FAILED"
         )
-        self._record_history(event, record)
-        self._record_experience("execution", proposal, record)
-        return record
+        return self._record_result(event, proposal, result)
 
     def get_latest_reversible_action(self):
-        for record in reversed(self._verified_records()):
-            if record.get("action_type") != "power_plan.change":
-                continue
-            if record.get("restore_of_action_id") is not None:
-                continue
-            action_id = record["action_id"]
-            if any(
-                candidate.get("restore_of_action_id") == action_id
-                for candidate in self._verified_records()
-            ):
-                continue
-            current = self.adapter.get_active_power_plan()
-            if current.guid == record["desired_value"]["guid"]:
-                return record
-        return None
+        return self.rollback_manager.get_latest_reversible_action()
 
-    def _find_reversible_action(self, action_id):
-        if not isinstance(action_id, str):
-            return None
-        record = next(
-            (
-                item for item in self._verified_records()
-                if item.get("action_id") == action_id
-                and item.get("action_type") == "power_plan.change"
-                and item.get("restore_of_action_id") is None
-            ),
-            None,
-        )
-        if record is None:
-            return None
-        if any(
-            item.get("restore_of_action_id") == action_id
-            for item in self._verified_records()
-        ):
-            return None
-        return record
-
-    def _verified_records(self):
-        records = []
-        for item in self.history.get_all():
-            if item.get("action") != "WINDOW_ACTION_VERIFIED":
-                continue
-            details = item.get("details")
-            if isinstance(details, dict) and details.get("verified") is True:
-                records.append(details)
-        return records
+    def _record_result(
+        self,
+        event,
+        proposal,
+        action_result,
+        experience_event="execution",
+    ):
+        result = action_result.to_dict()
+        persistence_errors = []
+        try:
+            self._record_history(event, result)
+        except (OSError, RuntimeError, ValueError, TypeError, UnicodeError) as error:
+            persistence_errors.append(f"History persistence failed: {error}")
+            if self.logger is not None:
+                self.logger.exception("Could not persist Windows action history")
+        try:
+            self._record_experience(experience_event, proposal, result)
+        except (OSError, RuntimeError, ValueError, TypeError, UnicodeError) as error:
+            persistence_errors.append(f"Experience persistence failed: {error}")
+            if self.logger is not None:
+                self.logger.exception("Could not persist Windows action experience")
+        if persistence_errors:
+            result["errors"].extend(persistence_errors)
+            result["persistence_errors"] = persistence_errors
+        return result
 
     def _capture_metrics(self):
         if self.snapshot_provider is None:
@@ -418,34 +462,6 @@ class WindowsActionExecutor:
                 "These are single-sample observations; they do not demonstrate "
                 "that the power-plan change caused an improvement."
             ),
-        }
-
-    @staticmethod
-    def _result_record(
-        proposal,
-        status,
-        message,
-        applied=False,
-        verified=False,
-        verification_evidence=None,
-        after_metrics=None,
-        measurement=None,
-    ):
-        return {
-            **proposal.to_dict(),
-            "status": status,
-            "message": message,
-            "applied": applied,
-            "verified": verified,
-            "verification_evidence": verification_evidence or {},
-            "after_metrics": after_metrics or {
-                "available": False,
-                "reason": "The operation did not produce a post-change sample.",
-            },
-            "measurement": measurement or {
-                "improvement_demonstrated": False,
-                "interpretation": "No improvement measurement was produced.",
-            },
         }
 
     def _record_history(self, action, details):

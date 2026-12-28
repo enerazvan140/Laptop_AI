@@ -69,6 +69,20 @@ def test_ai_engine_exposes_performance_history():
     assert engine.__dict__["flushed"] is True
 
 
+def test_ai_engine_exposes_investigation_results_without_windows_actions():
+    engine = make_engine()
+    investigation = SimpleNamespace(
+        investigate_all=lambda issues, snapshot=None: [],
+        get_investigations=lambda issue_code=None: [],
+        investigate=lambda issue, snapshot=None: None,
+        stop=lambda: None,
+    )
+    engine.investigation = investigation
+
+    assert engine.get_investigations() == []
+    assert engine.investigate_issue(Issue("HIGH_CPU", "CPU", "high")) is None
+
+
 def test_ai_engine_scores_health_and_maps_score_to_status():
     engine = make_engine()
 

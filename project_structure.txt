@@ -22,12 +22,36 @@ Laptop_Ai/
 │   │   ├── __init__.py
 │   │   │   # Rol: Modul Python
 │   │   │   # Descriere: Fisier Python al proiectului.
+│   │   ├── action_result.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: VerificationStatus, ActionResult.
 │   │   ├── executor.py
 │   │   │   # Rol: Modul Python
 │   │   │   # Descriere: Defineste: PowerPlanAdapter, ActionProposal, WindowsActionExecutor.
+│   │   ├── registry.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: ActionDefinition, ActionRegistry.
+│   │   ├── rollback.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: RollbackManager.
+│   │   ├── verifier.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: VerificationResult, ActionVerifier.
 │   │   └── windows_power.py
 │   │       # Rol: Modul Python
 │   │       # Descriere: Defineste: PowerPlan, WindowsPowerPlanAdapter.
+│   ├── capabilities/
+│   │   # Rol: Director
+│   │   # Descriere: Gruparea fisierelor aferente unei parti a proiectului.
+│   │   ├── __init__.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Fisier Python al proiectului.
+│   │   ├── capability_manager.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: CapabilityManager.
+│   │   └── capability_result.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: CapabilityStatus, CapabilityResult.
 │   ├── diagnostics/
 │   │   # Rol: Diagnosticare automata
 │   │   # Descriere: Analizeaza valorile colectate de sistem pentru a identifica probleme de utilizare CPU, memorie RAM, baterie, spatiu pe disc si conectivitate la retea.
@@ -49,6 +73,24 @@ Laptop_Ai/
 │   │   └── ram_diagnostic.py
 │   │       # Rol: Modul Python
 │   │       # Descriere: Defineste: RamDiagnostic.
+│   ├── investigation/
+│   │   # Rol: Director
+│   │   # Descriere: Gruparea fisierelor aferente unei parti a proiectului.
+│   │   ├── __init__.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Fisier Python al proiectului.
+│   │   ├── cause_analyzer.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: CauseAnalyzer.
+│   │   ├── evidence_collector.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: EvidenceCollector.
+│   │   ├── investigation_engine.py
+│   │   │   # Rol: Modul Python
+│   │   │   # Descriere: Defineste: InvestigationEngine.
+│   │   └── investigation_result.py
+│   │       # Rol: Modul Python
+│   │       # Descriere: Defineste: InvestigationResult.
 │   ├── knowledge/
 │   │   # Rol: Baza de cunostinte
 │   │   # Descriere: Pastreaza definirile problemelor cunoscute, solutiile recomandate, codurile problemelor si regulile folosite pentru asocierea recomandarilor.
@@ -148,6 +190,18 @@ Laptop_Ai/
 ├── tests/
 │   # Rol: Teste automate pytest
 │   # Descriere: Verifica modulele principale, interfata, diagnosticele, memoria, monitorizarea, optimizarea, actualizarea si comportamentul aplicatiei.
+│   ├── test_action_registry.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_action_result.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_action_rollback.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_action_verifier.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
 │   ├── test_ai_engine.py
 │   │   # Rol: Test automat
 │   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
@@ -157,10 +211,25 @@ Laptop_Ai/
 │   ├── test_backup_laptop_ai.py
 │   │   # Rol: Test automat
 │   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_capability_manager.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_cause_analyzer.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
 │   ├── test_console_output.py
 │   │   # Rol: Test automat
 │   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
 │   ├── test_diagnostics.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_evidence_collector.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_investigation_engine.py
+│   │   # Rol: Test automat
+│   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
+│   ├── test_investigation_result.py
 │   │   # Rol: Test automat
 │   │   # Descriere: Verifica un modul sau un comportament al aplicatiei.
 │   ├── test_knowledge_base.py
@@ -225,7 +294,7 @@ Laptop_Ai/
 │   │       # Descriere: Defineste: RamChart.
 │   ├── assistant_page.py
 │   │   # Rol: Modul Python
-│   │   # Descriere: Defineste: AssistantPage.
+│   │   # Descriere: Defineste: _WindowsActionWorker, AssistantPage.
 │   ├── dashboard.py
 │   │   # Rol: Modul Python
 │   │   # Descriere: Defineste: DashboardPage.

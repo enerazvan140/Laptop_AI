@@ -1,4 +1,5 @@
 import os
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -268,6 +269,9 @@ def test_assistant_requires_explicit_approval_for_power_plan_change(
 ):
     ai = make_ai()
     calls = []
+    started = threading.Event()
+    release = threading.Event()
+    action_thread_ids = []
     plan = {"guid": "11111111-1111-1111-1111-111111111111", "name": "Balanced"}
     proposal = {
         "action_id": "proposal-1",
@@ -294,13 +298,18 @@ def test_assistant_requires_explicit_approval_for_power_plan_change(
     ai.propose_power_plan_change = lambda guid: (
         calls.append(("propose", guid)) or proposal
     )
-    ai.execute_windows_action = lambda action_id, approved: (
+    def execute_windows_action(action_id, approved):
         calls.append(("execute", action_id, approved))
-        or {
+        if approved:
+            action_thread_ids.append(threading.get_ident())
+            started.set()
+            release.wait(timeout=2)
+        return {
             "status": "refused" if not approved else "verified",
             "message": "Recorded",
         }
-    )
+
+    ai.execute_windows_action = execute_windows_action
     answers = iter([
         QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.Yes,
@@ -314,8 +323,14 @@ def test_assistant_requires_explicit_approval_for_power_plan_change(
     page.timer.stop()
     page.power_plan_combo.setCurrentIndex(1)
     page.propose_selected_power_plan()
+    wait_for_signal(page.windows_action_finished)
     page.power_plan_combo.setCurrentIndex(1)
+    main_thread_id = threading.get_ident()
     page.propose_selected_power_plan()
+    assert started.wait(timeout=1)
+    assert action_thread_ids[0] != main_thread_id
+    release.set()
+    wait_for_signal(page.windows_action_finished)
 
     assert calls == [
         ("propose", proposal["desired_value"]["guid"]),
@@ -324,6 +339,30 @@ def test_assistant_requires_explicit_approval_for_power_plan_change(
         ("execute", "proposal-1", True),
     ]
     assert "Action status: verified" in page.power_plan_status.text()
+    page.close()
+
+
+def test_assistant_displays_bounded_investigation_summary(qt_app):
+    ai = make_ai()
+    page = AssistantPage(ai)
+    page.timer.stop()
+
+    page.show_investigations([
+        {
+            "issue_code": "HIGH_CPU",
+            "confidence": "medium",
+            "status": "completed",
+            "explanation": "Multiple CPU samples were above the existing threshold.",
+            "probable_cause": {"cause": "Sustained processor workload"},
+            "possible_causes": [{"cause": "A process may contribute"}],
+            "missing_data": ["A longer CPU history is useful."],
+        }
+    ])
+
+    assert "HIGH_CPU: completed" in page.investigation_status.text()
+    assert "confidence: medium" in page.investigation_status.text()
+    assert "Sustained processor workload" in page.investigation_details.toPlainText()
+    assert "Missing data" in page.investigation_details.toPlainText()
     page.close()
 
 

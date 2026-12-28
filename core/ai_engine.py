@@ -5,6 +5,7 @@ from core.optimization.optimizer import OptimizationEngine
 from core.memory.history import History
 from core.memory.experience import Experience
 from core.actions.executor import WindowsActionExecutor
+from core.investigation.investigation_engine import InvestigationEngine
 from core.logger import Logger
 from utils.helpers import safe_load_json
 from utils.paths import get_app_data_dir
@@ -39,6 +40,14 @@ class AIEngine:
             snapshot_provider=self.get_snapshot,
             logger=self.logger,
         )
+        self.investigation = InvestigationEngine(
+            monitor=self.monitor,
+            knowledge=self.knowledge,
+            history=self.history,
+            experience=self.memory,
+            logger=self.logger,
+            investigation_interval=30,
+        )
 
         # Settings
 
@@ -61,6 +70,8 @@ class AIEngine:
         return self.monitor.get_snapshot()
 
     def close(self):
+        if hasattr(self, "investigation"):
+            self.investigation.stop()
         self.monitor.close()
 
     def get_performance_history(self, limit=None):
@@ -215,12 +226,23 @@ class AIEngine:
         else:
             status = "Critical"
 
+        investigations = []
+        if hasattr(self, "investigation"):
+            investigations = [
+                result.to_dict()
+                for result in self.investigation.investigate_all(
+                    issues,
+                    snapshot=snapshot,
+                )
+            ]
+
         return {
             "health": health,
             "status": status,
             "snapshot": snapshot,
             "issues": issues,
-            "recommendations": recommendations
+            "recommendations": recommendations,
+            "investigations": investigations,
         }
 
 
@@ -546,6 +568,20 @@ class AIEngine:
         )
     def get_last_action(self):
         return self.history.get_last_action()
+
+    def investigate_issue(self, issue, snapshot=None):
+        if not hasattr(self, "investigation"):
+            return None
+        result = self.investigation.investigate(issue, snapshot=snapshot)
+        return result.to_dict() if result is not None else None
+
+    def get_investigations(self, issue_code=None):
+        if not hasattr(self, "investigation"):
+            return []
+        return [
+            result.to_dict()
+            for result in self.investigation.get_investigations(issue_code)
+        ]
 
     def reset_fixed_issues(self, issues=None):
 

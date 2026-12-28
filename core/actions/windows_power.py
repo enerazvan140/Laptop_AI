@@ -10,6 +10,10 @@ _GUID_PATTERN = re.compile(
 )
 
 
+def is_valid_power_plan_guid(value):
+    return isinstance(value, str) and _GUID_PATTERN.fullmatch(value) is not None
+
+
 @dataclass(frozen=True)
 class PowerPlan:
     guid: str
@@ -77,6 +81,6 @@ class WindowsPowerPlanAdapter:
         return plan or PowerPlan(guid=guid, name=guid)
 
     def set_active_power_plan(self, guid):
-        if not isinstance(guid, str) or _GUID_PATTERN.fullmatch(guid) is None:
+        if not is_valid_power_plan_guid(guid):
             raise ValueError("A valid Windows power plan identifier is required.")
         self._run(["/setactive", guid.lower()])
