@@ -16,6 +16,8 @@ def test_main_window_builds_all_tabs_with_shared_ai(monkeypatch):
         get_system_status=lambda: "Excellent",
         get_processes=lambda: [],
         get_refresh_interval=lambda: 3000,
+        get_capabilities=lambda: [],
+        check_all_capabilities=lambda: [],
         history=SimpleNamespace(get_all=lambda: []),
         optimizer=SimpleNamespace(
             execute=lambda action: {"success": True, "message": action}
@@ -43,4 +45,12 @@ def test_main_window_builds_all_tabs_with_shared_ai(monkeypatch):
     )
     assert window.monitoring_service.timer.interval() == 3000
     assert window.history_page.timer.interval() == 3000
+    assert hasattr(
+        window.settings_page,
+        "capability_verify_button",
+    )
+    assert (
+        window.settings_page.capability_verify_button.text()
+        == "Verifică disponibilitatea"
+    )
     window.close()

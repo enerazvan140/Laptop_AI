@@ -309,7 +309,7 @@ Laptop_Ai/
 │   │   # Descriere: Defineste: create_scrollable_page.
 │   └── settings_page.py
 │       # Rol: Modul Python
-│       # Descriere: Defineste: SettingsPage.
+│       # Descriere: Defineste: _CapabilityCheckWorker, SettingsPage.
 ├── utils/
 │   # Rol: Utilitare comune
 │   # Descriere: Contine functii reutilizabile pentru cale, validare, formatare, incarcare sigura JSON si conversii de valori.

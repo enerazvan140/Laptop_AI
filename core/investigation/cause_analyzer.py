@@ -2,6 +2,31 @@ from core.investigation.investigation_result import InvestigationResult
 
 
 class CauseAnalyzer:
+    @staticmethod
+    def _is_number(value):
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        )
+
+    @staticmethod
+    def _is_valid_percent(value):
+        return (
+            CauseAnalyzer._is_number(value)
+            and 0 <= value <= 100
+        )
+
+    @staticmethod
+    def _has_history_high(history, field, threshold):
+        samples = [
+            record.get(field)
+            for record in history
+            if isinstance(record, dict)
+            and CauseAnalyzer._is_valid_percent(record.get(field))
+        ]
+        high_samples = [value for value in samples if value >= threshold]
+        return len(samples) >= 2, len(high_samples)
+
     def analyze(self, issue, evidence, knowledge=None):
         category = evidence.get("category", "unknown")
         analyzer = {
@@ -50,7 +75,8 @@ class CauseAnalyzer:
         samples = [
             record.get("cpu")
             for record in history
-            if isinstance(record.get("cpu"), (int, float))
+            if isinstance(record, dict)
+            and self._is_valid_percent(record.get("cpu"))
         ]
         high_samples = [value for value in samples if value >= 85]
         persistent = len(high_samples) >= 2
@@ -61,7 +87,7 @@ class CauseAnalyzer:
         missing = list(evidence["missing"])
         checks = []
 
-        if isinstance(cpu, (int, float)):
+        if self._is_valid_percent(cpu):
             proof.append({
                 "type": "current_cpu",
                 "statement": f"Current CPU utilization is {cpu:.1f}%.",
@@ -90,7 +116,11 @@ class CauseAnalyzer:
             })
 
         for process in process_candidates:
-            if isinstance(process.get("cpu"), (int, float)) and process["cpu"] >= 20:
+            if (
+                isinstance(process, dict)
+                and self._is_valid_percent(process.get("cpu"))
+                and process["cpu"] >= 20
+            ):
                 possible.append({
                     "cause": f"Process {process.get('name', 'Unknown')} may contribute",
                     "basis": (
@@ -128,9 +158,7 @@ class CauseAnalyzer:
             "Temporary peaks can be expected during compilation, updates, or startup.",
         ]
 
-        status = "completed" if persistent or possible else "inconclusive"
-        if isinstance(cpu, (int, float)) and cpu >= 85:
-            status = "completed" if persistent or process_candidates else "inconclusive"
+        status = "completed" if persistent else "inconclusive"
         explanation = (
             "CPU usage was correlated with historical samples and process observations."
             if proof
@@ -161,13 +189,17 @@ class CauseAnalyzer:
         possible = []
         missing = list(evidence["missing"])
 
-        if isinstance(ram, (int, float)):
+        ram_samples = []
+        if self._is_valid_percent(ram):
             proof.append({
                 "type": "current_ram",
                 "statement": f"Current RAM utilization is {ram:.1f}%.",
                 "supports": "problem_present" if ram >= 85 else "not_supported",
             })
-        if isinstance(available, (int, float)) and available >= 0:
+        else:
+            missing.append("Current RAM utilization is unavailable or invalid.")
+
+        if self._is_number(available) and available >= 0:
             proof.append({
                 "type": "available_ram",
                 "statement": f"Approximately {available / 1024 / 1024:.0f} MiB of RAM is available.",
@@ -176,7 +208,8 @@ class CauseAnalyzer:
         if len(history) >= 2:
             ram_samples = [
                 record["ram"] for record in history
-                if isinstance(record.get("ram"), (int, float))
+                if isinstance(record, dict)
+                and self._is_valid_percent(record.get("ram"))
             ]
             if ram_samples:
                 proof.append({
@@ -189,19 +222,50 @@ class CauseAnalyzer:
                 })
 
         for process in processes:
+            if not isinstance(process, dict):
+                continue
             process_ram = process.get("ram")
-            if isinstance(process_ram, (int, float)) and process_ram >= 500:
+            if self._is_number(process_ram) and process_ram >= 500:
                 possible.append({
                     "cause": f"Process {process.get('name', 'Unknown')} may contribute",
                     "basis": f"The process was observed using {process_ram:.1f} MiB.",
                     "process_pid": process.get("pid"),
                 })
-        possible.append({
-            "cause": "Memory pressure or working-set growth",
-            "basis": "The diagnosis is supported by the high RAM percentage.",
-        })
-        probable = possible[-1]
-        confidence = "medium" if isinstance(ram, (int, float)) and ram >= 85 else "low"
+        ram_history_available, high_ram_samples = self._has_history_high(
+            history,
+            "ram",
+            85,
+        )
+        contradictory_history = (
+            ram_history_available
+            and ram_samples
+            and self._is_valid_percent(ram)
+            and ram >= 85
+            and max(ram_samples) < 85
+        )
+        high_ram_present = self._is_number(ram) and ram >= 85
+        probable = None
+        confidence = "low"
+
+        if high_ram_present:
+            possible.append({
+                "cause": "Memory pressure or working-set growth",
+                "basis": "Current RAM utilization meets or exceeds the existing 85% diagnostic threshold.",
+            })
+            if high_ram_samples >= 2 and not contradictory_history:
+                probable = possible[-1]
+                confidence = "medium"
+            else:
+                confidence = "low"
+                if contradictory_history:
+                    missing.append(
+                        "Current RAM utilization is high, but recent history does not confirm sustained pressure."
+                    )
+        elif ram_history_available:
+            missing.append(
+                "RAM is below the 85% diagnostic threshold; no persistent pressure was established."
+            )
+
         if not processes:
             missing.append("No process-level RAM attribution was available.")
 
@@ -220,7 +284,11 @@ class CauseAnalyzer:
             ],
             possible_solutions=self._knowledge_solutions(issue, knowledge),
             risks=["High percentage alone does not prove a memory leak."],
-            status="completed" if proof else "insufficient_data",
+            status=(
+                "completed"
+                if high_ram_present and not contradictory_history
+                else "inconclusive"
+            ),
             explanation="RAM usage was correlated with available memory, history and process observations.",
         )
 
@@ -231,15 +299,19 @@ class CauseAnalyzer:
         history = evidence["history"]
         proof = []
         missing = list(evidence["missing"])
-        possible = [{
-            "cause": "Persistent file growth or limited local storage",
-            "basis": "Disk occupancy is above the existing warning threshold.",
-        }]
+        possible = []
+        high_disk_present = False
+        if not isinstance(partitions, list):
+            partitions = []
+            missing.append("Partition-level disk information is invalid.")
         for partition in partitions:
+            if not isinstance(partition, dict):
+                missing.append("A partition entry has invalid data.")
+                continue
             mountpoint = partition.get("mountpoint")
             percent = partition.get("percent")
             free = partition.get("free_bytes")
-            if isinstance(percent, (int, float)):
+            if self._is_valid_percent(percent):
                 proof.append({
                     "type": "partition_usage",
                     "statement": (
@@ -247,23 +319,32 @@ class CauseAnalyzer:
                         f"used"
                         + (
                             f" with {free / 1024 / 1024 / 1024:.1f} GiB free."
-                            if isinstance(free, (int, float))
+                            if self._is_number(free)
                             else "."
                         )
                     ),
                     "supports": "problem_present" if percent >= 85 else "not_supported",
                 })
-        if isinstance(disk, (int, float)):
+                if percent >= 85:
+                    high_disk_present = True
+            else:
+                missing.append("A partition reported invalid usage data.")
+        if self._is_valid_percent(disk):
             proof.append({
                 "type": "disk_usage",
                 "statement": f"System disk utilization is {disk:.1f}%.",
                 "supports": "problem_present" if disk >= 85 else "not_supported",
             })
+            if disk >= 85:
+                high_disk_present = True
+        else:
+            missing.append("Disk utilization is unavailable or invalid.")
         if len(history) >= 2:
             free_samples = [
                 record.get("disk")
                 for record in history
-                if isinstance(record.get("disk"), (int, float))
+                if isinstance(record, dict)
+                and self._is_valid_percent(record.get("disk"))
             ]
             if free_samples:
                 proof.append({
@@ -276,14 +357,43 @@ class CauseAnalyzer:
         if not partitions:
             missing.append("No partition-level information was available.")
 
+        disk_history_available, high_disk_samples = self._has_history_high(
+            history,
+            "disk",
+            85,
+        )
+        contradictory_history = (
+            disk_history_available
+            and high_disk_present
+            and high_disk_samples == 0
+        )
+
+        if high_disk_present and not contradictory_history:
+            possible.append({
+                "cause": "Persistent file growth or limited local storage",
+                "basis": "Disk occupancy meets or exceeds the existing 85% diagnostic threshold.",
+            })
+        if contradictory_history:
+            missing.append(
+                "Current disk utilization is high, but recent history does not confirm sustained occupancy."
+            )
+
+        probable = possible[0] if (
+            possible
+            and high_disk_samples >= 2
+            and high_disk_present
+            and not contradictory_history
+        ) else None
+        confidence = "medium" if probable is not None else "low"
+
         return InvestigationResult.create(
             issue_code=getattr(issue, "code", "UNKNOWN"),
             category="disk",
             analyzed_data=evidence,
             evidence=proof,
             possible_causes=possible,
-            probable_cause=possible[0] if proof else None,
-            confidence="medium" if isinstance(disk, (int, float)) and disk >= 85 else "low",
+            probable_cause=probable,
+            confidence=confidence,
             missing_data=list(dict.fromkeys(missing)),
             recommended_checks=[
                 "Review disk usage by directory with a dedicated storage tool.",
@@ -291,7 +401,7 @@ class CauseAnalyzer:
             ],
             possible_solutions=self._knowledge_solutions(issue, knowledge),
             risks=["No files will be deleted and no cleanup is inferred as necessary."],
-            status="completed" if proof else "insufficient_data",
+            status="completed" if possible else "inconclusive",
             explanation="Disk occupancy was correlated with partition and available history data.",
         )
 
@@ -374,19 +484,32 @@ class CauseAnalyzer:
                 ),
                 "supports": "connected" if connected else "offline",
             })
+        else:
+            missing.append("Network connectivity status is unavailable.")
         if sampled:
             sent = network.get("sent_delta", 0)
             received = network.get("received_delta", 0)
-            proof.append({
-                "type": "network_traffic",
-                "statement": f"The latest interval recorded {sent} sent and {received} received bytes.",
-                "supports": "traffic_available",
-            })
-            if sent == 0 and received == 0:
-                possible.append({
-                    "cause": "Network activity is currently idle",
-                    "basis": "The most recent traffic sample has zero sent and received deltas.",
+            if (
+                self._is_number(sent)
+                and self._is_number(received)
+            ):
+                proof.append({
+                    "type": "network_traffic",
+                    "statement": f"The latest interval recorded {sent} sent and {received} received bytes.",
+                    "supports": "traffic_available",
                 })
+                if sent == 0 and received == 0:
+                    proof.append({
+                        "type": "network_idle",
+                        "statement": "The latest traffic sample recorded no sent or received bytes.",
+                        "supports": "idle_not_problem",
+                    })
+                    if connected is True:
+                        missing.append(
+                            "The connection is reported active, but a zero-traffic interval alone does not identify a problem."
+                        )
+            else:
+                missing.append("Network traffic deltas are invalid.")
         else:
             missing.append("Internet speed cannot be inferred without a valid network-speed test.")
         if connected is False:
@@ -394,6 +517,10 @@ class CauseAnalyzer:
                 "cause": "No active network interface",
                 "basis": "The network monitor reported that no interface is active.",
             })
+            if sampled:
+                missing.append(
+                    "Traffic values contradict the reported offline connectivity state."
+                )
 
         status = "completed" if possible else ("inconclusive" if proof else "insufficient_data")
         probable = possible[0] if possible else None

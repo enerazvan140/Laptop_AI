@@ -7,7 +7,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEventLoop, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from core.models.issue import Issue
 from core.models.snapshot import Snapshot
@@ -421,6 +421,230 @@ def test_settings_page_displays_saved_custom_refresh_interval(qt_app):
     assert page.refresh_combo.currentText() == "3000"
     assert ai.get_refresh_interval() == 3000
     page.close()
+
+
+def test_settings_capabilities_load_metadata_without_readonly_checks(qt_app):
+    ai = make_ai()
+    calls = []
+    ai.get_capabilities = lambda: (
+        calls.append("metadata")
+        or [
+            {
+                "capability_id": "power_plan.change",
+                "name": "Change active power plan",
+                "implemented": True,
+                "status": "unknown",
+                "reason": "Metadata only.",
+                "permissions": {"administrator_required": False},
+                "limitations": ["The alternative plan is not checked yet."],
+                "verification_supported": True,
+                "rollback_supported": True,
+                "evidence": [],
+            }
+        ]
+    )
+    ai.check_all_capabilities = lambda: calls.append("check")
+
+    page = SettingsPage(ai)
+
+    assert "1 capacități înregistrate" in page.capability_status.text()
+    labels = [label.text() for label in page.findChildren(QLabel)]
+    assert any("Change active power plan" in text for text in labels)
+    assert any("Necunoscută" in text for text in labels)
+    assert any("Metadata only." in text for text in labels)
+    assert any("Aici poți vedea" in text for text in labels)
+    assert calls == ["metadata"]
+    page.close()
+
+
+def test_settings_capabilities_display_available_unavailable_unknown_and_invalid(
+    qt_app,
+):
+    ai = make_ai()
+    ai.get_capabilities = lambda: [
+        {
+            "capability_id": "one",
+            "name": "Available",
+            "implemented": True,
+            "status": "available",
+            "reason": "Alternative found.",
+            "permissions": {"scope": "power"},
+            "limitations": ["Execution is not guaranteed."],
+            "verification_supported": True,
+            "rollback_supported": False,
+            "evidence": [],
+        },
+        {
+            "capability_id": "two",
+            "name": "Unavailable",
+            "implemented": True,
+            "status": "unavailable",
+            "reason": "Platform condition.",
+            "permissions": {},
+            "limitations": ["Non-Windows platform."],
+            "verification_supported": True,
+            "rollback_supported": False,
+            "evidence": [],
+        },
+        {
+            "capability_id": "three",
+            "name": "Unknown",
+            "implemented": True,
+            "status": "unknown",
+            "reason": "No check.",
+            "permissions": {},
+            "limitations": [],
+            "verification_supported": True,
+            "rollback_supported": False,
+            "evidence": [],
+        },
+        {
+            "capability_id": "four",
+            "name": "Invalid",
+            "implemented": True,
+            "status": "invalid",
+            "reason": "Invalid status.",
+            "permissions": {},
+            "limitations": [],
+            "verification_supported": False,
+            "rollback_supported": False,
+            "evidence": [],
+        },
+    ]
+
+    page = SettingsPage(ai)
+    texts = [label.text() for label in page.findChildren(QLabel)]
+
+    assert "Stare: Disponibilă" in texts
+    assert "Stare: Indisponibilă" in texts
+    assert "Stare: Necunoscută" in texts
+    assert "Stare: Necunoscută" in texts
+    assert "Alternative found." in "\n".join(texts)
+    assert "Execution is not guaranteed." in "\n".join(texts)
+    page.close()
+
+
+def test_settings_manual_capability_check_is_threaded_and_read_only(
+    qt_app,
+):
+    ai = make_ai()
+    calls = []
+    mutator_calls = []
+    started = threading.Event()
+    release = threading.Event()
+    ai.get_capabilities = lambda: [{
+        "capability_id": "power_plan.change",
+        "name": "Change power plan",
+        "implemented": True,
+        "status": "unknown",
+        "reason": "Not checked.",
+        "permissions": {},
+        "limitations": [],
+        "verification_supported": True,
+        "rollback_supported": False,
+        "evidence": [],
+    }]
+
+    def check_all():
+        calls.append("check_all")
+        started.set()
+        release.wait(timeout=2)
+        return [{
+            "capability_id": "power_plan.change",
+            "name": "Change power plan",
+            "implemented": True,
+            "status": "available",
+            "reason": "Alternative plan found.",
+            "permissions": {"administrator_required": False},
+            "limitations": ["Execution is not guaranteed."],
+            "verification_supported": True,
+            "rollback_supported": False,
+            "evidence": [],
+        }]
+
+    ai.check_all_capabilities = check_all
+    ai.execute_windows_action = lambda *args: mutator_calls.append(
+        "execute_windows_action"
+    )
+    ai.propose_power_plan_change = lambda *args: mutator_calls.append(
+        "propose_power_plan_change"
+    )
+    ai.propose_power_plan_restore = lambda *args: mutator_calls.append(
+        "propose_power_plan_restore"
+    )
+
+    page = SettingsPage(ai)
+    page.check_capabilities()
+
+    assert started.wait(timeout=1)
+    assert calls == ["check_all"]
+    assert not page.capability_verify_button.isEnabled()
+    release.set()
+    wait_until(lambda: page._capability_thread is None)
+
+    texts = [label.text() for label in page.findChildren(QLabel)]
+    assert "Stare: Disponibilă" in texts
+    assert page.capability_verify_button.isEnabled()
+    assert mutator_calls == []
+    page.close()
+
+
+def test_settings_manual_check_prevents_duplicates_and_handles_error(
+    qt_app,
+):
+    ai = make_ai()
+    started = threading.Event()
+    release = threading.Event()
+
+    ai.get_capabilities = lambda: []
+
+    def check_all():
+        started.set()
+        release.wait(timeout=2)
+        raise OSError("Capability check failed")
+
+    ai.check_all_capabilities = check_all
+    page = SettingsPage(ai)
+
+    page.check_capabilities()
+    assert started.wait(timeout=1)
+    assert not page.capability_verify_button.isEnabled()
+
+    page.check_capabilities()
+    release.set()
+    wait_until(lambda: page._capability_thread is None)
+
+    assert "Eroare la verificarea capacităților" in (
+        page.capability_status.text()
+    )
+    assert page.capability_verify_button.isEnabled()
+    page.close()
+
+
+def test_settings_close_during_capability_check_waits_without_forcing_thread(
+    qt_app,
+):
+    ai = make_ai()
+    release = threading.Event()
+    started = threading.Event()
+    ai.get_capabilities = lambda: []
+
+    def check_all():
+        started.set()
+        release.wait(timeout=2)
+        return []
+
+    ai.check_all_capabilities = check_all
+    page = SettingsPage(ai)
+    page.check_capabilities()
+    assert started.wait(timeout=1)
+
+    page.close()
+    release.set()
+    wait_until(lambda: page._capability_thread is None)
+
+    assert page._capability_thread is None
+    assert page._capability_worker is None
 
 
 def test_every_page_has_scrollable_content(qt_app):
